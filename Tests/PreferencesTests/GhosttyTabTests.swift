@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import Foray
@@ -10,6 +11,8 @@ final class GhosttyTabTests: XCTestCase {
   }
 
   func testScriptCompiles() throws {
+    // Its words come from Ghostty itself, so without it nothing can read the script
+    guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.mitchellh.ghostty") != nil else { throw XCTSkip("Ghostty is not installed") }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/osacompile")
     p.arguments = ["-o", NSTemporaryDirectory() + "foray-tab-\(UUID().uuidString).scpt", "-e", ghosttyTabScript]
