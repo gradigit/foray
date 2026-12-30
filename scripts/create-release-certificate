@@ -1,0 +1,44 @@
+#!/bin/bash
+# Creates Foray's release certificate, once. Same as LiquidBar's.
+#
+# macOS remembers permissions by an app's signature. This self-signed certificate gives every release the same
+# one, so updates keep them. It is not an Apple certificate: macOS still warns about the first download.
+#
+# The key is an encrypted .p12 file; its random password is in the login keychain. Secrets go through stdin or
+# the environment, never through arguments or output.
+set -euo pipefail
+service="Foray release signing"
+dir="$HOME/Library/Application Support/Foray Signing"
+key="$dir/foray-release.p12"
+if [ -e "$key" ] || security find-generic-password -a foray -s "$service" >/dev/null 2>&1; then
+  echo "error: a release certificate exists already. Another one would make everybody grant permissions again." >&2
+  exit 1
+fi
+umask 077
+work="$(mktemp -d "${TMPDIR:-/tmp}/foray-identity.XXXXXX")"
+trap 'rm -f "$work/key.pem" "$work/cert.pem"; rmdir "$work"' EXIT
+SECRET="$(/usr/bin/openssl rand -hex 32)"
+export SECRET
+/usr/bin/openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 7300 -config /dev/stdin \
+  -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null <<'CNF'
+[req]
+distinguished_name = subject
+x509_extensions = signing
+prompt = no
+[subject]
+CN = Foray
+[signing]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+mkdir -p "$dir"
+/usr/bin/openssl pkcs12 -export -name Foray -inkey "$work/key.pem" -in "$work/cert.pem" -out "$key" -passout env:SECRET
+security -i >/dev/null <<SEC
+add-generic-password -a foray -s "$service" -w $SECRET
+SEC
+[ "$(security find-generic-password -a foray -s "$service" -w)" = "$SECRET" ] || { echo "error: the password was not stored" >&2; exit 1; }
+/usr/bin/openssl pkcs12 -in "$key" -passin env:SECRET -nokeys >/dev/null 2>&1
+echo "Certificate SHA-1: $(/usr/bin/openssl x509 -in "$work/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)"
+echo "Put it in Updater.releaseCertificate. Key: $key"
+echo "Password: login keychain, \"$service\". Keep a copy of both somewhere else."

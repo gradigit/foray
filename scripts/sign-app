@@ -1,0 +1,121 @@
+#!/bin/bash
+# sign-app <new.app> : signs a new build so that macOS takes it for the same app as before.
+#
+# macOS remembers a permission together with the app's signature. A throwaway (ad-hoc) signature is
+# different for every build, so every update lost its permissions. So: always the same certificate, an
+# Apple one if there was one at the first install, else one made here, for this Mac only. The signature
+# is written down, and a build that would not match it is refused before anything is replaced.
+# (LiquidBar does the same with one certificate for all its releases.)
+#
+# FORAY_SIGN_ID picks a certificate. FORAY_NEW_IDENTITY=1 accepts a change: macOS then asks for
+# every permission once more.
+set -euo pipefail
+app="$1"
+id="${FORAY_BUNDLE_ID:-com.gradigit.Foray}"
+dir="${FORAY_SIGNING_DIR:-$HOME/Library/Application Support/Foray Signing}"
+service="${FORAY_SIGNING_SERVICE:-Foray signing}"
+key="$dir/foray.p12"
+record="$dir/signature.txt"
+work=""
+cleanup() {
+  [ -n "$work" ] || return 0
+  [ ! -e "$work/sign.keychain-db" ] || security delete-keychain "$work/sign.keychain-db" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+mkdir -p "$dir"
+
+# Secrets go through stdin or the environment, never through arguments or output.
+make_certificate() {
+  if security find-generic-password -a foray -s "$service" >/dev/null 2>&1; then
+    echo "error: $key is missing, but its password is still in your keychain (\"$service\")." >&2
+    echo "Put the file back from a backup. If it is gone, delete that keychain entry and run this with FORAY_NEW_IDENTITY=1." >&2
+    exit 1
+  fi
+  echo "Making a signing certificate for this Mac, so updates keep their permissions."
+  SECRET="$(/usr/bin/openssl rand -hex 32)"
+  export SECRET
+  (umask 077
+  /usr/bin/openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 7300 -config /dev/stdin \
+    -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null <<'CNF'
+[req]
+distinguished_name = subject
+x509_extensions = signing
+prompt = no
+[subject]
+CN = Foray (this Mac)
+[signing]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+  /usr/bin/openssl pkcs12 -export -name Foray -inkey "$work/key.pem" -in "$work/cert.pem" -out "$work/new.p12" -passout env:SECRET)
+  security -i >/dev/null <<SEC
+add-generic-password -a foray -s "$service" -w $SECRET
+SEC
+  [ "$(security find-generic-password -a foray -s "$service" -w)" = "$SECRET" ] || { echo "error: the certificate's password was not stored" >&2; exit 1; }
+  mv "$work/new.p12" "$key"
+}
+
+# sign <codesign options> : the helpers, then the app around them. Shows what codesign said only if it failed.
+sign() {
+  local helper
+  for helper in "$app"/Contents/MacOS/*; do
+    [ "$(basename "$helper")" = Foray ] || codesign --force "$@" "$helper" 2>"$work/said" || { cat "$work/said" >&2; return 1; }
+  done
+  codesign --force "$@" "$app" 2>"$work/said" && codesign --verify --strict "$app" 2>"$work/said" || { cat "$work/said" >&2; return 1; }
+}
+# Whether macOS takes this build for the installed one
+same() { [ ! -s "$record" ] || codesign --verify -R="$(cat "$record")" "$app" 2>/dev/null; }
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/foray-sign.XXXXXX")"
+if [ -n "${FORAY_SIGN_ID:-}" ]; then
+  sign --sign "$FORAY_SIGN_ID"
+else
+  apple=""
+  # Once this Mac has its own certificate it stays with it, also if an Apple one turns up later
+  [ -e "$key" ] || apple="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development|Developer ID Application/ {print $2}')"
+  if [ -z "$apple" ] && [ ! -e "$key" ] && [ -s "$record" ] && [ "${FORAY_NEW_IDENTITY:-}" != 1 ]; then
+    echo "error: the certificate Foray was signed with is gone or has expired. Nothing was changed." >&2
+    echo "Renew it in Xcode → Settings → Accounts → Manage Certificates, then run this again." >&2
+    echo "Or run it with FORAY_NEW_IDENTITY=1: Foray gets its own certificate, and macOS asks for its permissions one more time." >&2
+    exit 1
+  fi
+  if [ -n "$apple" ]; then
+    # Of several, the one the installed app has
+    for one in $apple; do
+      if sign --sign "$one" && same; then break; fi
+    done
+  else
+    [ -e "$key" ] || make_certificate
+    secret="$(security find-generic-password -a foray -s "$service" -w)" || { echo "error: the password of $key is not in your keychain (\"$service\")" >&2; exit 1; }
+    keychain="$work/sign.keychain-db"
+    security -i >/dev/null <<SEC
+create-keychain -p $secret "$keychain"
+unlock-keychain -p $secret "$keychain"
+import "$key" -k "$keychain" -P $secret -T /usr/bin/codesign
+set-key-partition-list -S apple-tool:,apple: -s -k $secret "$keychain"
+SEC
+    hash="$(security find-certificate -a -Z "$keychain" | awk '/SHA-1 hash:/ {print $3; exit}')"
+    [ -n "$hash" ] || { echo "error: could not open $key" >&2; exit 1; }
+    sign --sign "$hash" --keychain "$keychain"
+  fi
+fi
+
+# What macOS will compare: the app must satisfy the rule written down at the first install.
+rule="$(codesign -d -r- "$app" 2>/dev/null | sed -n 's/^\(# \)\{0,1\}designated => //p')"
+case "$rule" in
+  *"identifier \"$id\""*certificate*) ;;
+  *) echo "error: this signature would not last: $rule" >&2; exit 1 ;;
+esac
+if ! same; then
+  if [ "${FORAY_NEW_IDENTITY:-}" != 1 ]; then
+    echo "error: this build is signed differently from the installed one, so macOS would ask for every permission again. Nothing was changed." >&2
+    echo "To accept that, run it with FORAY_NEW_IDENTITY=1." >&2
+    exit 1
+  fi
+  # Else macOS shows the old permissions as on, and refuses them
+  [ "$id" != com.gradigit.Foray ] || for s in Accessibility AppleEvents; do tccutil reset "$s" "$id" >/dev/null 2>&1 || true; done
+  rm "$record"
+fi
+[ -s "$record" ] || printf '%s\n' "$rule" > "$record"

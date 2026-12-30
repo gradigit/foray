@@ -1,0 +1,18 @@
+#!/bin/bash
+# Draws each theme's icon, and its scene for the cards in Settings, into Resources/ThemeIcons. Run it after changing one.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swift build --product Foray
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+mkdir -p Resources/ThemeIcons
+for id in classic clear glass last-light condense night-walk; do
+  .build/debug/Foray --shot "$id" "$work/$id"
+  cp "$work/$id/icon-128.png" "Resources/ThemeIcons/$id.png"
+  # The scenes of these two follow the Mac's accent colour, so Foray draws them itself
+  case "$id" in classic|clear) continue ;; esac
+  for mode in dark light; do
+    sips -s format jpeg -s formatOptions 72 "$work/$id/card-$mode.png" --out "Resources/ThemeIcons/$id-$mode.jpg" >/dev/null
+  done
+  # A scene that is the same by day needs one picture
+  if cmp -s "Resources/ThemeIcons/$id-dark.jpg" "Resources/ThemeIcons/$id-light.jpg"; then rm "Resources/ThemeIcons/$id-light.jpg"; fi
+done

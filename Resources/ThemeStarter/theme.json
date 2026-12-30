@@ -1,0 +1,30 @@
+{
+  "name": "Tide",
+  "line": "Rings on dark water",
+  "author": "",
+  "radius": 18,
+  "selectionRadius": 11,
+  "restAfter": 8,
+  "dark": {
+    "tint": "#071318e6",
+    "ink": "#eef8f6",
+    "dim": "#a9c6c4",
+    "hair": "#a9e0d822",
+    "key": "#a9e0d822",
+    "selection": ["#1c5d5fcc", "#17474fcc"],
+    "selectionEdge": "#8fe6d640",
+    "accent": "#ffcf7a",
+    "rim": ["#c9fff266", "#c9fff212", "#c9fff230"],
+    "sheen": "#9ff0e010"
+  },
+  "light": {
+    "tint": "#f3faf9e6",
+    "ink": "#0c2124",
+    "dim": "#46605f",
+    "hair": "#0c3a3a1f",
+    "key": "#0c3a3a14",
+    "selection": ["#bfe4dfcc", "#cfeae6cc"],
+    "accent": "#8a5200",
+    "rim": ["#ffffffff", "#ffffff80"]
+  }
+}

@@ -1,0 +1,42 @@
+#!/bin/bash
+# Checks sign-app with throwaway apps, certificates and a keychain entry of its own; removes them all.
+set -uo pipefail
+cd "$(dirname "$0")"
+T="$(mktemp -d)"; export FORAY_BUNDLE_ID=local.foray.signing-test FORAY_SIGNING_DIR="$T/signing" FORAY_SIGNING_SERVICE="Foray signing test $$"
+first="$FORAY_SIGNING_SERVICE"
+trap 'for s in "$first" "$first b"; do security delete-generic-password -a foray -s "$s" >/dev/null 2>&1; done; rm -rf "$T"' EXIT
+failed=0
+app() { mkdir -p "$T/$1.app/Contents/MacOS"; printf 'int main(){return %s;}' "$2" | clang -x c - -o "$T/$1.app/Contents/MacOS/Foray"; cp "$T/$1.app/Contents/MacOS/Foray" "$T/$1.app/Contents/MacOS/Helper"
+  plutil -create xml1 "$T/$1.app/Contents/Info.plist"; plutil -insert CFBundleExecutable -string Foray "$T/$1.app/Contents/Info.plist"; plutil -insert CFBundleIdentifier -string $FORAY_BUNDLE_ID "$T/$1.app/Contents/Info.plist"; }
+ok() { if [ "$2" = "$3" ]; then echo "  pass  $1"; else echo "  FAIL  $1: $2, not $3"; failed=1; fi; }
+rule() { codesign -d -r- "$T/$1.app" 2>/dev/null; }
+bin="$T/bin"; mkdir "$bin"      # a Mac without an Apple certificate
+printf '#!/bin/sh\n[ "$1" = find-identity ] && exit 0\nexec /usr/bin/security "$@"\n' > "$bin/security"; chmod +x "$bin/security"
+plain() { PATH="$bin:$PATH" ./sign-app "$T/$1.app" > "$T/out" 2>&1; echo $?; }
+
+app one 1; app two 2; app three 3; app four 4; app five 5
+ok "without an Apple certificate it makes one" "$(plain one)" 0
+ok "the next version signs" "$(plain two)" 0
+codesign --verify -R="$(rule one | sed 's/^designated => //')" "$T/two.app" 2>/dev/null; ok "macOS takes version 2 for version 1" $? 0
+ok "with the very same rule" "$(rule two)" "$(rule one)"
+[ "$(codesign -dvvv "$T/one.app" 2>&1 | grep ^CDHash=)" != "$(codesign -dvvv "$T/two.app" 2>&1 | grep ^CDHash=)" ]; ok "though their contents differ" $? 0
+./sign-app "$T/three.app" >/dev/null 2>&1; ok "an Apple certificate that turns up later changes nothing" "$(rule three)" "$(rule one)"
+FORAY_SIGN_ID=- ./sign-app "$T/four.app" >/dev/null 2>&1; ok "a throwaway signature is refused" $? 1
+before="$(cat "$FORAY_SIGNING_DIR/signature.txt")"
+mv "$FORAY_SIGNING_DIR/foray.p12" "$T/kept"; ok "a lost certificate stops it" "$(plain five)" 1
+ok "and leaves the written rule alone" "$(cat "$FORAY_SIGNING_DIR/signature.txt")" "$before"
+mv "$T/kept" "$FORAY_SIGNING_DIR/foray.p12"; ok "and it works again once it is back" "$(plain five)" 0
+app eight 8; chmod 000 "$T/eight.app/Contents/MacOS/Helper"
+[ "$(plain eight)" != 0 ] && [ -s "$T/out" ]; ok "when signing fails it says why" $? 0
+chmod 755 "$T/eight.app/Contents/MacOS/Helper"
+ok "no temporary keychain is left" "$(security list-keychains | grep -c foray-sign)" 0
+apple="$(security find-identity -v -p codesigning | awk '/Apple Development|Developer ID Application/ {print $2; exit}')"
+if [ -n "$apple" ]; then
+  export FORAY_SIGNING_DIR="$T/apple" FORAY_SIGNING_SERVICE="$first b"; app six 6; app seven 7
+  ./sign-app "$T/six.app" >/dev/null 2>&1; ok "with an Apple certificate it uses that" "$(rule six | grep -c 'anchor apple generic')" 1
+  other="$T/two"; mkdir "$other"; printf '#!/bin/sh\nif [ "$1" = find-identity ]; then echo "  1) - \\"Apple Development: other\\""; echo "  2) %s \\"Apple Development\\""; exit 0; fi\nexec /usr/bin/security "$@"\n' "$apple" > "$other/security"; chmod +x "$other/security"; app nine 9
+  PATH="$other:$PATH" ./sign-app "$T/nine.app" >/dev/null 2>&1; ok "of two certificates it finds the right one" "$?$(rule nine | grep -c 'anchor apple generic')" 01
+  ok "when that one expires it stops, and says so" "$(plain seven)$(grep -c 'Nothing was changed' "$T/out")" 11
+  ok "unless you accept a new one" "$(FORAY_NEW_IDENTITY=1 plain seven)" 0
+fi
+exit $failed

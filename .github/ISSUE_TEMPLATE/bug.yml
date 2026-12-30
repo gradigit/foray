@@ -1,0 +1,26 @@
+name: Something doesn't work
+description: Foray did something wrong, or didn't do something it should
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+      description: If it is about a search, include exactly what you typed.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Foray version
+      description: Type “update” in Foray to see it.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: macOS version, and your Mac
+      placeholder: macOS 27.2.1, MacBook Air M4
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Anything else
+      description: Your theme, keyboard layout, or a screenshot. Remove anything private first.

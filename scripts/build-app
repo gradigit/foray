@@ -1,0 +1,87 @@
+#!/bin/bash
+# Builds build/Foray.app.
+#   scripts/build-app             for yourself: signed with your Apple certificate, or one made for this Mac
+#   scripts/build-app --release   for everybody: signed with the release certificate, plus the ZIP the updater
+#                                 uses, the DMG and their checksums
+# The version is in VERSION.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+version="$(cat VERSION)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: VERSION must look like 1.2.3" >&2; exit 1; }
+release=0; [ "${1:-}" != --release ] || release=1
+out="$root/build"; app="$out/Foray.app"
+swift build -c release --product Foray ${FORAY_JOBS:+-j "$FORAY_JOBS"}
+swift build -c release --product ForayTabsHost
+bin="$(swift build -c release --show-bin-path)"
+mkdir -p "$out"; rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/foray-settings"
+for x in Foray ForayTabsHost; do
+  install -m 755 "$bin/$x" "$app/Contents/MacOS/$x"
+  strip -S "$app/Contents/MacOS/$x"       # debug data names local folders
+done
+install -m 644 commands.json LICENSE Resources/Foray.icns "$app/Contents/Resources/"
+for x in Fonts ThemeIcons ThemeStarter Themes; do
+  [ -d "Resources/$x" ] || continue
+  ditto --norsrc --noextattr "Resources/$x" "$app/Contents/Resources/$x"; done
+install -m 644 .claude/skills/foray-settings/SKILL.md "$app/Contents/Resources/foray-settings/"
+mkdir -p "$app/Contents/Resources/foray-theme"
+install -m 644 .claude/skills/foray-theme/SKILL.md "$app/Contents/Resources/foray-theme/"
+plist="$app/Contents/Info.plist"
+plutil -create xml1 "$plist"
+set_() { plutil -insert "$1" "$2" "$3" "$plist"; }
+set_ CFBundleExecutable -string Foray
+set_ CFBundleIdentifier -string com.gradigit.Foray
+set_ CFBundleName -string Foray
+set_ CFBundleIconFile -string Foray
+set_ CFBundlePackageType -string APPL
+set_ CFBundleInfoDictionaryVersion -string 6.0
+set_ CFBundleDevelopmentRegion -string en
+set_ CFBundleShortVersionString -string "$version"
+set_ CFBundleVersion -string "$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+set_ LSMinimumSystemVersion -string 27.0
+set_ LSApplicationCategoryType -string public.app-category.productivity
+set_ LSUIElement -bool YES
+set_ NSPrincipalClass -string NSApplication
+set_ NSAppleEventsUsageDescription -string "Foray lists and switches to your open tabs and windows, and opens Ghostty tabs in a project."
+
+if [ $release = 0 ]; then
+  FORAY_BUNDLE_ID=com.gradigit.Foray FORAY_SIGNING_DIR="$HOME/Library/Application Support/Foray Signing/own builds" \
+    FORAY_SIGNING_SERVICE="Foray own builds" ./scripts/sign-app "$app"
+  echo "$app"
+  exit
+fi
+
+certificate="$(sed -n 's/.*releaseCertificate = "\([0-9A-F]\{40\}\)".*/\1/p' Sources/Foray/Updater.swift)"
+key="$HOME/Library/Application Support/Foray Signing/foray-release.p12"
+work="$(mktemp -d "${TMPDIR:-/tmp}/foray-release.XXXXXX")"
+keychain="$work/release.keychain-db"
+trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$work"' EXIT
+secret="$(security find-generic-password -a foray -s "Foray release signing" -w)"
+security -i >/dev/null <<SEC
+create-keychain -p $secret "$keychain"
+unlock-keychain -p $secret "$keychain"
+import "$key" -k "$keychain" -P $secret -T /usr/bin/codesign
+set-key-partition-list -S apple-tool:,apple: -s -k $secret "$keychain"
+SEC
+security find-certificate -a -Z "$keychain" | grep -q "SHA-1 hash: $certificate" || {
+  echo "error: $key is not the certificate the updater trusts" >&2; exit 1; }
+sign=(codesign --force --options runtime --entitlements Resources/Foray.entitlements --timestamp --sign "$certificate" --keychain "$keychain")
+"${sign[@]}" "$app/Contents/MacOS/ForayTabsHost"
+"${sign[@]}" "$app"
+# What the updater checks, so a release it would refuse is never published
+codesign --verify --deep --strict -R="identifier \"com.gradigit.Foray\" and certificate leaf = H\"$certificate\"" "$app"
+if grep -rqaF -e "$root" -e "$HOME/" "$app"; then
+  echo "error: the app contains folders of this Mac:" >&2; grep -rlaF -e "$root" -e "$HOME/" "$app" >&2; exit 1
+fi
+zip="$out/Foray-$version.zip"; dmg="$out/Foray-$version.dmg"
+rm -f "$zip" "$dmg"
+ditto -c -k --keepParent --norsrc --noextattr --noqtn "$app" "$zip"
+mkdir "$work/dmg"
+ditto --norsrc --noextattr --noqtn "$app" "$work/dmg/Foray.app"
+ln -s /Applications "$work/dmg/Applications"
+hdiutil create -volname Foray -srcfolder "$work/dmg" -ov -format UDZO "$dmg" >/dev/null
+codesign --force --timestamp --sign "$certificate" --keychain "$keychain" "$dmg"
+hdiutil verify "$dmg" >/dev/null 2>&1
+(cd "$out" && shasum -a 256 "Foray-$version.dmg" > "$dmg.sha256" && shasum -a 256 "Foray-$version.zip" > "$zip.sha256")
+ls -l "$dmg" "$zip"

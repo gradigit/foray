@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: xcode-27  # GitHub's name for macOS 27
+    timeout-minutes: 30
+    steps:
+      # actions/checkout v7, pinned to one commit
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - run: swift --version
+      - run: swift test
+      # And once as a new user would start it
+      - run: swift build -c release --product Foray
+      - run: .build/release/Foray --check
+      - run: .build/release/Foray --search calc | grep -x Calculator
+      - run: .build/release/Foray --shot clear pictures && test -s pictures/panel-dark-search.png

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Sign the Foray Tabs Firefox extension as an unlisted (private) add-on.
+
+Uses the addons.mozilla.org API v5 with a JWT from your AMO API key, read from
+the macOS Keychain (never from arguments or files):
+  security add-generic-password -s foray-amo -a issuer -w '<JWT issuer>'
+  security add-generic-password -s foray-amo -a secret -w '<JWT secret>'
+Bump "version" in firefox/manifest.json for every new signing.
+Output: .build/foray-tabs-<version>.xpi (signed), ready to install in Firefox.
+"""
+import base64, hashlib, hmac, io, json, os, subprocess, sys, time, urllib.request, uuid, zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "firefox")
+API = "https://addons.mozilla.org/api/v5"
+
+
+def keychain(account):
+    return subprocess.run(["security", "find-generic-password", "-s", "foray-amo", "-a", account, "-w"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def token(issuer, secret):
+    def b64(b):
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+    now = int(time.time())
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps({"iss": issuer, "jti": str(uuid.uuid4()), "iat": now, "exp": now + 240}).encode())
+    sig = b64(hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest())
+    return f"{head}.{body}.{sig}"
+
+
+def request(method, path, auth, data=None, files=None):
+    headers = {"Authorization": "JWT " + token(*auth)}
+    payload = None
+    if files:
+        boundary = uuid.uuid4().hex
+        parts = []
+        for k, v in (data or {}).items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        for k, (name, content) in files.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{name}"\r\n'
+                         f'Content-Type: application/x-xpinstall\r\n\r\n'.encode() + content + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        payload = b"".join(parts)
+        headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
+    elif data is not None:
+        payload = json.dumps(data).encode()
+        headers["Content-Type"] = "application/json"
+    url = path if path.startswith("http") else API + path
+    req = urllib.request.Request(url, data=payload, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+            return json.loads(raw) if r.headers.get_content_type() == "application/json" else raw
+    except urllib.error.HTTPError as e:
+        sys.exit(f"AMO {method} {path}: {e.code} {e.read().decode(errors='replace')[:500]}")
+
+
+def main():
+    manifest = json.load(open(os.path.join(SRC, "manifest.json")))
+    guid = manifest["browser_specific_settings"]["gecko"]["id"]
+    version = manifest["version"]
+    auth = (keychain("issuer"), keychain("secret"))
+    if len(sys.argv) == 3 and sys.argv[1] == "--wait":
+        # Resume: check or download an already submitted version without re-uploading.
+        return wait(guid, version, int(sys.argv[2]), auth, tries=int(os.environ.get("TRIES", "1")))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(os.listdir(SRC)):
+            z.write(os.path.join(SRC, name), name)
+    upload = request("POST", "/addons/upload/", auth, data={"channel": "unlisted"},
+                     files={"upload": ("foray-tabs.xpi", buf.getvalue())})
+    while not upload.get("processed"):
+        time.sleep(3)
+        upload = request("GET", f"/addons/upload/{upload['uuid']}/", auth)
+    if not upload.get("valid"):
+        sys.exit("Validation failed: " + json.dumps(upload.get("validation"), indent=1)[:2000])
+    try:
+        version_info = request("POST", f"/addons/addon/{guid}/versions/", auth, data={"upload": upload["uuid"]})
+    except SystemExit:
+        version_info = request("PUT", f"/addons/addon/{guid}/", auth, data={"version": {"upload": upload["uuid"]}})
+        version_info = version_info.get("latest_unlisted_version") or version_info.get("current_version")
+    vid = version_info["id"]
+    print(f"Submitted version {version} (id {vid}); waiting for Mozilla's automatic signing…")
+    print(f"If this times out, resume with: ./scripts/sign-firefox --wait {vid}")
+    wait(guid, version, vid, auth, tries=100)
+
+
+def wait(guid, version, vid, auth, tries):
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(6)
+        info = request("GET", f"/addons/addon/{guid}/versions/{vid}/", auth)
+        f = info.get("file") or {}
+        print(f"  status: {f.get('status')}")
+        if f.get("status") == "public" and f.get("url"):
+            out = os.path.join(ROOT, ".build", f"foray-tabs-{version}.xpi")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as fh:
+                fh.write(request("GET", f["url"], auth))
+            print("Signed:", out)
+            return
+    sys.exit(f"Not signed yet; rerun later: ./scripts/sign-firefox --wait {vid}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+{
+  "adaptive": true,
+  "glossy": false,
+  "toggle": "option+space",
+  "folders": ["~/Downloads", "~/Documents", "~/Desktop"],
+  "commands": [
+    {"name":"GitHub pull requests", "aliases":["prs"], "target":"https://github.com/pulls"},
+    {"name":"Search GitHub", "aliases":["gh"], "target":"https://github.com/search?q={query}"},
+    {"name":"Edit launcher settings", "aliases":["config"], "target":"commands.json"}
+  ]
+}

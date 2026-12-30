@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2,
+  "name": "Foray Tabs",
+  "version": "1.0.0",
+  "description": "Lets the local Foray launcher list and switch to your open Firefox tabs. Nothing leaves your Mac.",
+  "browser_specific_settings": {
+    "gecko": { "id": "foray-tabs@foray.local", "strict_min_version": "115.0" }
+  },
+  "permissions": ["tabs", "nativeMessaging"],
+  "background": { "scripts": ["background.js"], "persistent": true }
+}
