@@ -1,6 +1,8 @@
 {
   "adaptive": true,
   "glossy": false,
+  "theme": "clear",
+  "disabledFeatures": ["warmAgent"],
   "toggle": "option+space",
   "folders": ["~/Downloads", "~/Documents", "~/Desktop"],
   "commands": [

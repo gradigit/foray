@@ -135,4 +135,13 @@ final class ReleaseTests: XCTestCase {
     XCTAssertEqual(try end(marked: true, updating: true, taken: true), "", "the updated Foray goes on")
     XCTAssertEqual(try end(marked: true, updating: true), "-n /usr/bin/pmset -a disablesleep 0\n", "the update never came back")
   }
+
+  /// What a new install starts with, from the file that ships.
+  func testANewInstallStartsWithClearAndNothingInTheBackground() throws {
+    let shipped = try Data(contentsOf: URL(fileURLWithPath: "commands.json"))
+    let config = try Configuration(path: "commands.json", data: Home.fresh(shipped), creatingPrivateFile: true)
+    XCTAssertEqual(config.settings.theme, "clear")
+    XCTAssertEqual(config.settings.disabledFeatures, ["warmAgent"])
+    XCTAssertEqual(config.settings.toggle, "option+space")
+  }
 }
