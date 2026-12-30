@@ -6,7 +6,10 @@ import Catalog
 final class Updates: ObservableObject {
   static let shared = Updates()
   static let target = actionTargetPrefix + "update"
-  static let row = Command("Check for Updates", target, aliases: ["update", "updates", "upgrade"])
+  /// Says Foray, because macOS has a Software Update of its own right beside it.
+  static var row: Command {
+    Command(shared.news.map { "Update Foray to \($0.version)" } ?? "Check for Foray Updates", target, aliases: ["update", "updates", "upgrade", "check for updates"])
+  }
   /// What saying yes to the daily look means.
   static let promise = "Asks GitHub for the newest version, and sends nothing about you. News waits in the launcher; nothing installs by itself."
 

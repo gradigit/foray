@@ -10,6 +10,9 @@ final class Processes {
   static let shared = Processes()
   private(set) var rows = [Command]()
   private var details = [Int32: String]()
+  private var paths = [Int32: String]()
+  /// The app behind a row, for its icon.
+  func app(_ target: String) -> String? { Int32(target.dropFirst(processTargetPrefix.count)).flatMap { paths[$0] } }
   private var stamp = Date.distantPast
   private var busy = false
   var changed: (() -> Void)?
@@ -70,6 +73,7 @@ final class Processes {
     let previous = Dictionary((before ?? []).map { ($0.pid, $0.cpu) }, uniquingKeysWith: { a, _ in a })
     var scored = [(Command, Double, UInt64)]()
     details.removeAll()
+    paths = apps.compactMapValues { $0.bundleURL?.path }
     for s in now where s.pid != getpid() {
       let app = apps[s.pid]
       let name = app?.localizedName ?? s.name

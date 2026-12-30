@@ -68,6 +68,10 @@ func settingsPanes(available ids: Set<String>? = nil) -> [Command] {
   }
 }
 
+private var paneIcons = [String: String]()
+/// Where a page's own icon is. A few pages have none; Icons draws those.
+func settingsPaneIcon(_ target: String) -> String? { paneIcons[String(target.dropFirst(settingsPanePrefix.count))] }
+
 private func installedPaneIDs() -> Set<String> {
   let root = "/System/Library/ExtensionKit/Extensions"
   let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
@@ -76,6 +80,7 @@ private func installedPaneIDs() -> Set<String> {
     let info = URL(fileURLWithPath: "\(root)/\(name)/Contents/Info.plist")
     if let dict = NSDictionary(contentsOf: info), let id = dict["CFBundleIdentifier"] as? String {
       ids.insert(id)
+      if dict["CFBundleIcons"] != nil { paneIcons[id] = "\(root)/\(name)" }
     }
   }
   return ids

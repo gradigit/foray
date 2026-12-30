@@ -341,6 +341,11 @@ do {
       if !probe && !ime {
         WindowIndex.shared.changed = { ui.replaceApps(catalogFor(config)) }
         Actions.shared.changed = { ui.replaceApps(catalogFor(config)) }
+        let news = Updates.shared.changed
+        Updates.shared.changed = {  // the row names the version that waits
+          news()
+          ui.replaceApps(catalogFor(config))
+        }
         LidAwake.shared.recover()
         Actions.shared.restoreKeepDisplayOn()
         NotificationCenter.default.addObserver(

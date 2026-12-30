@@ -1021,6 +1021,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
       let agentApp =
         item.target.hasPrefix(agentTargetPrefix)
         ? agents.first { agentTargetPrefix + $0.alias == item.target }?.app
+        : item.target.hasPrefix(settingsPanePrefix) ? settingsPaneIcon(item.target)
+        : item.target.hasPrefix(processTargetPrefix) ? Processes.shared.app(item.target)
         : item.target.hasPrefix(tabTargetPrefix)
           ? WindowIndex.shared.appPath(for: item.target)
           : item.target.hasPrefix(actionTargetPrefix + "spotify") ? "/Applications/Spotify.app"

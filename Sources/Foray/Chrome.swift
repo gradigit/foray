@@ -347,7 +347,7 @@ enum Pictures {
   struct Place { var scale: CGFloat = 2, look = "", appearance = NSAppearance.currentDrawing() }
   final class Kept { let image: CGImage, size: CGSize; init(_ i: CGImage, _ s: CGSize) { (image, size) = (i, s) } }
   private static let words: NSCache<NSString, Kept> = { let c = NSCache<NSString, Kept>(); c.totalCostLimit = 5 << 20; return c }()
-  private static let icons: NSCache<NSImage, NSMutableDictionary> = { let c = NSCache<NSImage, NSMutableDictionary>(); c.countLimit = 60; return c }()
+  private static let icons: NSCache<NSImage, NSMutableDictionary> = { let c = NSCache<NSImage, NSMutableDictionary>(); c.countLimit = 200; return c }()
   private static let cell: NSTextFieldCell = {
     let c = NSTextFieldCell(textCell: "")
     (c.lineBreakMode, c.isBordered, c.drawsBackground) = (.byTruncatingMiddle, false, false)
@@ -543,7 +543,9 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
     shownIcon = iconApp
     shownHint = hint
     showingFiles = fileScope
-    (name, stale) = (item.name, true)
+    // The icon is the character itself, so the name need not repeat it
+    let sign = item.target.hasPrefix(copyTargetPrefix) && !item.name.hasPrefix("= ") ? item.name.range(of: "  ") : nil
+    (name, stale) = (sign.map { String(item.name[$0.upperBound...]) } ?? item.name, true)
     let web = item.target.hasPrefix("https://")
     let app = !web && item.target.hasSuffix(".app")
     let ext = (item.target as NSString).pathExtension.lowercased()
@@ -557,6 +559,8 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
       detail = Processes.shared.detail(item.target) ?? ""
     } else if item.target.hasPrefix(SpotifySearch.target) {
       detail = SpotifySearch.shared.detail(item.target) ?? "Spotify"
+    } else if [Updates.target, FirstRun.target].contains(item.target) {
+      detail = "Foray"
     } else if item.target.hasPrefix(actionTargetPrefix) {
       detail =
         item.target.contains("spotify") ? "Spotify" : item.target.contains("media") ? "Media"
@@ -594,7 +598,7 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
       return
     }
     if !app && iconApp == nil {
-      icon = Badge.image(for: item, ext: ext)
+      icon = Icons.image(for: item, ext: ext)
       return
     }
     let path = iconApp ?? (item.target as NSString).expandingTildeInPath
@@ -602,7 +606,7 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
       icon = image
       return
     }
-    icon = Badge.app.image
+    icon = Icons.app
     // A row can move while its icon loads. Share one workspace lookup per path.
     let receive: (NSImage) -> Void = { [weak self] image in
       if self?.shown?.target == item.target && self?.shownIcon == iconApp {
@@ -617,7 +621,7 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
     Self.worker.async {
       let image = autoreleasepool { rowIcon(NSWorkspace.shared.icon(forFile: path)) }
       DispatchQueue.main.async {
-        Self.cache.countLimit = 40
+        Self.cache.countLimit = 80
         Self.cache.setObject(image, forKey: path as NSString)
         Self.pending.removeValue(forKey: path)?.forEach { $0(image) }
       }
@@ -646,71 +650,4 @@ func rowIcon(_ icon: NSImage, side: CGFloat = 22) -> NSImage {
     out.addRepresentation(rep)
   }
   return out
-}
-
-// Local, fixed-size artwork. Web commands never fetch favicons.
-private enum Badge {
-  case folder, link, search, settings, code, text, photo, pdf, file, app, sum
-
-  static func image(for item: Command, ext: String) -> NSImage {
-    if item.target == settingsTarget || item.target.hasPrefix(settingsPanePrefix)
-      || item.target.hasPrefix(agentTargetPrefix)
-    {
-      return settings.image
-    }
-    if item.target.hasPrefix("https://") { return item.template ? search.image : link.image }
-    if item.target.hasPrefix(urlTargetPrefix) { return link.image }
-    if item.target.hasPrefix(actionTargetPrefix) { return settings.image }
-    if item.target.hasPrefix(searchTargetPrefix) { return search.image }
-    if item.target.hasPrefix(themeTargetPrefix) { return photo.image }
-    if item.target.hasPrefix(copyTargetPrefix) { return sum.image }
-    switch ext {
-    case "": return folder.image
-    case "json", "html", "htm", "swift", "py": return code.image
-    case "md", "markdown", "txt", "mdx": return text.image
-    case "jpg", "jpeg", "png", "heic", "gif": return photo.image
-    case "pdf": return pdf.image
-    default: return file.image
-    }
-  }
-
-  private var style: (String, NSColor) {
-    switch self {
-    case .folder: return ("folder.fill", .systemBlue)
-    case .search: return ("magnifyingglass", .systemIndigo)
-    case .link: return ("link", .systemTeal)
-    case .settings: return ("gearshape.fill", .systemGray)
-    case .code: return ("chevron.left.forwardslash.chevron.right", .systemOrange)
-    case .text: return ("text.alignleft", .systemBlue)
-    case .photo: return ("photo.fill", .systemPink)
-    case .pdf: return ("doc.richtext.fill", .systemRed)
-    case .file: return ("doc.fill", .systemCyan)
-    case .app: return ("square.grid.2x2.fill", .systemPurple)
-    case .sum: return ("equal", .systemGray)
-    }
-  }
-
-  private static var images = [Badge: NSImage]()
-  var image: NSImage {
-    if let cached = Self.images[self] { return cached }
-    let (symbol, color) = style
-    let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-      .withSymbolConfiguration(
-        NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
-          .applying(.init(paletteColors: [.white])))
-    let result = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
-      let tile = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6)
-      NSGradient(starting: color, ending: color.blended(withFraction: 0.24, of: .black) ?? color)?
-        .draw(in: tile, angle: -90)
-      if let glyph {
-        let size = glyph.size
-        glyph.draw(
-          at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
-          from: .zero, operation: .sourceOver, fraction: 1)
-      }
-      return true
-    }
-    Self.images[self] = result
-    return result
-  }
 }

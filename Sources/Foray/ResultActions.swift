@@ -5,6 +5,8 @@ extension Command {
   var primaryAction: String {
     if target == settingsTarget { return "Open Settings" }
     if target.hasPrefix(themeTargetPrefix) { return "Use Theme" }
+    if target == Updates.target { return Updates.shared.news == nil ? "Check" : "See What’s New" }
+    if target.hasPrefix(actionTargetPrefix), target != FirstRun.target { return "Run" }
     if template { return "Add Search Terms" }
     if target.hasPrefix("https://") { return "Open Link" }
     if target.hasSuffix(".app") { return "Open Application" }
