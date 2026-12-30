@@ -206,7 +206,7 @@ final class FirstRunWindow: NSObject, NSWindowDelegate {
     window.isMovableByWindowBackground = true
     window.isReleasedWhenClosed = false
     window.delegate = self
-    window.contentView = NSHostingView(rootView: FirstRunView(model: model))
+    window.contentView = Fixed(rootView: FirstRunView(model: model))
     window.setContentSize(Self.size)
     window.center()
     model.resized = { [weak self] in self?.place() }

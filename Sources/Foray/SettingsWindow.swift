@@ -49,7 +49,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     window.titlebarAppearsTransparent = true
     window.isReleasedWhenClosed = false
     window.delegate = self
-    window.contentView = NSHostingView(rootView: PreferencesView(model: model))
+    window.contentView = Fixed(rootView: PreferencesView(model: model))
     window.contentMinSize = NSSize(width: 820, height: 520)
     window.center()
     window.setFrameAutosaveName("ForaySettings2")  // the old window was narrower

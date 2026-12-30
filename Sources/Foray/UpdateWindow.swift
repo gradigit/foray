@@ -4,7 +4,7 @@ import SwiftUI
 final class UpdateWindow: NSObject, NSWindowDelegate {
   static let size = NSSize(width: 520, height: 500)
   private static var open: UpdateWindow?
-  private let window: NSWindow
+  let window: NSWindow
   private let scene = SceneView(.update)
 
   static func show() {
@@ -13,9 +13,9 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     NSApp.activate(ignoringOtherApps: true)
     open?.window.makeKeyAndOrderFront(nil)
   }
-  override init() {
+  init(_ updates: Updates = .shared) {
     window = PreferencesWindow(
-      contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+      contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     super.init()
     window.title = "Update Foray"
     window.titleVisibility = .hidden
@@ -23,7 +23,8 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     window.isMovableByWindowBackground = true
     window.isReleasedWhenClosed = false
     window.delegate = self
-    window.contentView = NSHostingView(rootView: UpdateView(updates: .shared, scene: scene) { [weak window] in window?.close() })
+    window.contentView = Fixed(rootView: UpdateView(updates: updates, scene: scene) { [weak window] in window?.close() })
+    window.contentMinSize = NSSize(width: 440, height: 420)
     window.setContentSize(Self.size)
     window.center()
   }
@@ -32,6 +33,16 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     window.contentView = nil
     Self.open = nil
   }
+}
+
+/// Fills its window and never sizes it. By itself a hosting view makes the window as tall as its content would like, and
+/// text that scrolls would like the whole display.
+final class Fixed<Content: View>: NSHostingView<Content> {
+  required init(rootView: Content) {
+    super.init(rootView: rootView)
+    sizingOptions = []
+  }
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 }
 
 struct UpdateView: View {
