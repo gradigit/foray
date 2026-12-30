@@ -146,7 +146,8 @@ final class ThemeTests: XCTestCase {
   func testTheStarterPassesItsOwnCheck() throws {
     let (theme, said) = ThemeCheck.run(try starter(try home()))
     XCTAssertEqual(theme?.name, "Tide")
-    XCTAssertEqual(said.filter { !$0.hasPrefix("Scene:") }, [])
+    // Not its speed: that is the machine's, and a shared one such as GitHub's can be many times slower
+    XCTAssertEqual(said.filter { !$0.hasPrefix("Scene:") && !$0.hasPrefix("Advice: keep the scene under") }, [])
     XCTAssertNotNil(theme?.icon)
     XCTAssertNotNil(theme?.mark)
   }
