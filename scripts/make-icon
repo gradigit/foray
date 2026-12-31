@@ -1,0 +1,14 @@
+#!/bin/bash
+# Makes Resources/Foray.icns from docs/icon.png. Needs ImageMagick (brew install imagemagick).
+# No picture under 128 px: macOS puts a grey frame round small ones, and scales a larger one down without it.
+# None over 512 either: nothing shows it larger, and it would add half a megabyte to a small download.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+command -v magick >/dev/null || { echo "error: needs ImageMagick: brew install imagemagick" >&2; exit 1; }
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+set="$work/Foray.iconset"; mkdir "$set"
+for px in 128 256 512; do
+  magick docs/icon.png -filter Lanczos -resize "${px}x${px}" -strip PNG32:"$set/icon_${px}x${px}.png"
+done
+iconutil -c icns "$set" -o Resources/Foray.icns
+ls -l Resources/Foray.icns

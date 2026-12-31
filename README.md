@@ -1,15 +1,20 @@
+<img src="docs/icon.png" width="128" alt="Foray's icon: blue light rising over a dark, curved horizon">
+
 # Foray
 
-A fast, native launcher for the Mac that your coding agent can set up for you.
+The free, open-source launcher for the Mac. Fast, native, and your coding agent can set it up for you.
+
+FILM
+
 
 Press a key, type a few letters, press Return. It opens apps, projects, browser tabs, windows, settings and links, does sums, starts timers, and learns what you pick. English and Korean both work, whichever keyboard layout is on.
 
 <img src="docs/search.png" width="750" alt="Foray with cal typed: a link, two apps, a folder and a web search">
 
+- **Free, all of it.** Open source under the MIT licence, themes included. Read it, change it, keep it.
 - **Fast.** Finding an app among 457 takes about 5 millionths of a second, and showing the results takes 1 to 3 thousandths. A display shows a new picture every 8 at best, so what you typed is there with the next one. [How fast, exactly](#how-fast).
 - **Small and quiet.** One Swift app, no Electron, no account. It sends nothing anywhere, except a web search you ask for, today's exchange rates when you convert money, and GitHub when you choose Check for Foray Updates, or once a day if you turn that on.
 - **Made for agents.** Every setting is in one JSON file that reloads by itself. Tell Claude Code or Codex "add a shortcut for our wiki" and it is there.
-- **Free**, under the MIT licence.
 
 ## Install
 
@@ -56,10 +61,11 @@ Measured on an M4 Mac in everyday use, December 2026. Lower is better.
 | --- | --- |
 | Search 457 items | 0.005 ms |
 | Search 5,457 items | 0.05 to 0.07 ms |
+| The search in the film, 5,282 items on a less busy Mac | 0.018 ms |
 | A letter, from key to finished drawing | 0.9 to 2.9 ms |
 | Opening, once it is running | about 1 ms |
-| Memory | about 22 MB |
-| Download | 2.5 MB |
+| Memory | about 22 MB at first, 32 to 34 MB after most of a day |
+| Download | 2.7 MB |
 
 These are Foray's own work. macOS and the display add theirs, as for every app. Measure your Mac with `--bench` and `--bench-keys classic`.
 
@@ -73,7 +79,7 @@ Ask your agent. **Settings → Settings file → Copy Instructions** gives you a
 
 > Design a Foray theme for me. Read ~/Library/Application Support/Foray/Settings/Themes/AGENTS.md first. I want: a rainy evening in Seoul
 
-A theme is a folder with colours, an icon and a small shader for its living scene. Foray shows every change the moment it is saved. Good ones are welcome here as pull requests, in [Resources/Themes](Resources). [How to make one](.claude/skills/foray-theme/SKILL.md).
+A theme is a folder with colours, an icon and a small shader for its living scene. Foray shows every change the moment it is saved. The comet in the film was made this way; it is sped up there, and is not one of the six that come with Foray. Good ones are welcome here as pull requests, in [Resources/Themes](Resources). [How to make one](.claude/skills/foray-theme/SKILL.md).
 
 **Lid closed:** macOS allows this only to an administrator, so it needs a one-time rule, which Settings → Permissions copies for you. It stops at the time you set, under 20% battery, or when Foray quits. A Mac working in a closed bag gets hot.
 
