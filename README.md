@@ -4,7 +4,7 @@
 
 The free, open-source launcher for the Mac. Fast, native, and your coding agent can set it up for you.
 
-FILM
+https://github.com/user-attachments/assets/a6fc93ef-bf5b-4179-8cf9-322c5a9d4d85
 
 
 Press a key, type a few letters, press Return. It opens apps, projects, browser tabs, windows, settings and links, does sums, starts timers, and learns what you pick. English and Korean both work, whichever keyboard layout is on.
