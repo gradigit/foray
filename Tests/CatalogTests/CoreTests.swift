@@ -2,7 +2,7 @@ import XCTest
 @testable import Catalog
 final class CoreTests: XCTestCase {
   func testTheCSearchFollowsTheRules() {
-    var g = SystemRandomNumberGenerator(); let syl = ["ca","len","dar","ter","mi","nal","sys","tem","go","ph","er","캘","린","더","메모","ㅎ","é","X","Pro ","-","_"," ","/","\u{3000}",".","3","1","+","#","ß","님"]
+    var g = SystemRandomNumberGenerator(); let syl = ["ca","len","dar","ter","mi","nal","sys","tem","go","ph","er","캘","린","더","메모","ㅎ","é","X","Pro ","-","_"," ","/","\u{3000}",".","3","1","+","#","ß","님","ㅅ","ㄳ","설정"]
     func word(_ n: Int) -> String { (0..<Int.random(in: 1...n, using: &g)).map { _ in syl.randomElement(using: &g)! }.joined() }
     var checked = 0, hits = 0
     for round in 0..<120 {

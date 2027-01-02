@@ -126,7 +126,7 @@ private func text(_ d: NSAppleEventDescriptor) -> String {
 private func target(_ bundle: String, _ key: String) -> String {
   tabTargetPrefix + bundle + "|" + key
 }
-/// THUD prefixes tab names with a status mark ("🌕 api"); search the bare name.
+/// Some tools prefix tab names with a status mark ("🌕 api"); search the bare name.
 private func bare(_ name: String) -> String {
   var s = Substring(name)
   while let c = s.first, !c.isLetter, !c.isNumber, c != "(", c != "[" { s = s.dropFirst() }

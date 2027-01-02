@@ -7,7 +7,7 @@ import SwiftUI
 /// Shown by itself once, to someone new. `FirstRun.show()` brings it back.
 enum FirstRun {
   static let target = actionTargetPrefix + "welcome"
-  static let row = Command("Welcome to Foray", target, aliases: ["welcome", "first run", "tour"])
+  static let row = Command("Welcome to Foray", target, aliases: ["welcome", "first run", "tour"] + Korean.welcome)
 
   /// What the first run needs of the app; main.swift fills it in.
   struct Host {

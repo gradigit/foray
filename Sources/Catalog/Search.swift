@@ -125,9 +125,8 @@ private struct Entry {
   #endif
 }
 
-#if DEBUG
 // A single insert, deletion, substitution or adjacent swap, with no edit matrix.
-private func oneEdit(_ a: Letters, _ b: Letters) -> Bool {
+public func oneEdit(_ a: [UInt32], _ b: [UInt32]) -> Bool {
   if a.count > b.count { return oneEdit(b, a) }
   for i in a.indices where a[i] != b[i] {
     if b.count > a.count { return a[i...] == b[(i + 1)...] }
@@ -136,14 +135,14 @@ private func oneEdit(_ a: Letters, _ b: Letters) -> Bool {
   }
   return true
 }
-#endif
 
 public struct Catalog {
   public let items: [Command]
   private let core: Core
   #if DEBUG
     private let entries: [Entry]
-    private let korean: [(index: Int, entry: Entry)]
+    private let korean: [(index: Int, entry: Entry, named: Bool)]
+    private let initials: [Entry]
   #endif
   private let matchLayouts: Bool
   private let shortcuts: [String: Command]
@@ -160,7 +159,7 @@ public struct Catalog {
     boosts = counts.isEmpty ? [] : items.map { Self.boost(counts[$0.name] ?? 0) }
     targetIndex = Dictionary(grouping: items.indices, by: { items[$0].target })
     self.items = items
-    let korean: [(index: Int, entry: Entry)] =
+    let korean: [(index: Int, entry: Entry, named: Bool)] =
       !matchLayouts
       ? []
       : items.enumerated().compactMap { i, command in
@@ -173,16 +172,22 @@ public struct Catalog {
           i,
           Entry(
             title: Term(name ?? command.name),
-            aliases: aliases.map { Term(Dubeolsik.keys($0) ?? $0).letters })
+            aliases: aliases.map { Term(Dubeolsik.keys($0) ?? $0).letters }),
+          name != nil
         )
       }
     let entries = items.map {
       Entry(title: Term($0.name), aliases: ($0.aliases ?? []).map { Term($0).letters })
     }
-    core = Core(entries, korean)
+    let initials = korean.map { k in
+      let c = items[k.index]
+      return Entry(title: Term(""), aliases: ([c.name] + (c.aliases ?? [])).flatMap(Dubeolsik.initials).map { Term($0).letters })
+    }
+    core = Core(entries, korean, initials)
     #if DEBUG
       self.entries = entries
       self.korean = korean
+      self.initials = initials
     #endif
   }
 
@@ -298,6 +303,7 @@ public struct Catalog {
       best.insert((cost, i), at: low)
     }
     let alternate = matchLayouts ? query.alternate.map(Query.init) : nil
+    let consonants = alternate == nil ? nil : Dubeolsik.consonants(text).map(Query.init)
     // A short Hangul query cannot literally match a non-Korean catalog
     // and is ineligible for typo repair. Scan once in that common case.
     if let alternate, korean.isEmpty && query.key.count < 4 {
@@ -330,9 +336,11 @@ public struct Catalog {
           physical = nil
         }
         if let score = physical, score < (translated ? 700 : 1000) {
-          match = min(match ?? Int.max, score < 400 ? 350 + score / 10 : score + 50)
+          // One or two Latin keys fit too many Korean words to come before names that hold them.
+          match = min(match ?? Int.max, translated && alternate == nil && query.key.count < 3 ? 980 : score < 400 ? 350 + score / 10 : score + 50)
         }
       }
+      if translated, let consonants, (match ?? Int.max) > 395, (initials[next].cost(consonants) ?? Int.max) <= 100 { match = 395 }
       guard let cost = match else { continue }
       insert(cost, i)
     }
@@ -345,9 +353,9 @@ public struct Catalog {
 private final class Core {
   final class Table {
     let mask: UnsafeMutablePointer<UInt64>, e: UnsafeMutablePointer<fc_entry>, letters: UnsafeMutablePointer<UInt32>
-    let starts: UnsafeMutablePointer<UInt32>, alias: UnsafeMutablePointer<fc_span>, has: UnsafeMutablePointer<UInt8>
+    let starts: UnsafeMutablePointer<UInt32>, alias: UnsafeMutablePointer<fc_span>, first: UnsafeMutablePointer<UInt64>
     var index = fc_index()
-    init(_ list: [Entry]) {
+    init(_ list: [Entry], whole: [Bool] = []) {
       var l = [UInt32](), s = [UInt32](), a = [fc_span](), es = [fc_entry]()
       for x in list {
         let e = fc_entry(title: UInt32(l.count), len: UInt32(x.title.letters.count), starts: UInt32(s.count), nstarts: UInt32(x.title.starts.count), alias: UInt32(a.count), naliases: UInt32(x.aliases.count))
@@ -356,13 +364,13 @@ private final class Core {
         es.append(e)
       }
       func copy<T>(_ v: [T]) -> UnsafeMutablePointer<T> { let p = UnsafeMutablePointer<T>.allocate(capacity: max(1, v.count)); p.initialize(from: v, count: v.count); return p }
-      mask = copy(list.map(\.title.mask)); e = copy(es); letters = copy(l); starts = copy(s); alias = copy(a); has = copy(list.map { $0.aliases.isEmpty ? 0 : 1 })
-      index = fc_index(n: UInt32(list.count), mask: mask, e: e, letters: letters, starts: starts, alias: alias, has_alias: has)
+      mask = copy(list.map(\.title.mask)); e = copy(es); letters = copy(l); starts = copy(s); alias = copy(a); first = copy(list.enumerated().map { i, x in !whole.isEmpty && whole[i] ? ~0 : x.aliases.reduce(0) { $0 | ($1.first.map { 1 &<< UInt64($0 & 63) } ?? 0) } })
+      index = fc_index(n: UInt32(list.count), mask: mask, e: e, letters: letters, starts: starts, alias: alias, first: first)
     }
-    deinit { mask.deallocate(); e.deallocate(); letters.deallocate(); starts.deallocate(); alias.deallocate(); has.deallocate() }
+    deinit { mask.deallocate(); e.deallocate(); letters.deallocate(); starts.deallocate(); alias.deallocate(); first.deallocate() }
   }
-  let main: Table, korean: Table, item: [UInt32]
-  init(_ entries: [Entry], _ korean: [(index: Int, entry: Entry)]) { main = Table(entries); self.korean = Table(korean.map(\.entry)); item = korean.map { UInt32($0.index) } }
+  let main: Table, korean: Table, initials: Table, item: [UInt32]
+  init(_ entries: [Entry], _ korean: [(index: Int, entry: Entry, named: Bool)], _ initials: [Entry]) { main = Table(entries); self.initials = Table(initials); self.korean = Table(korean.map(\.entry), whole: korean.map(\.named)); item = korean.map { UInt32($0.index) } }
 }
 private func with<R>(_ q: Query, _ body: (UnsafePointer<fc_query>) -> R) -> R {
   var spans = [fc_span](), flat = [UInt32]()
@@ -381,11 +389,11 @@ extension Catalog {
       for (t, v) in learned { for i in targetIndex[t] ?? [] { e[i] = Int32(clamping: v); any = true } }
       if any { x = e }
     }
-    func go(_ q: UnsafePointer<fc_query>, _ alt: UnsafePointer<fc_query>?) -> Int {
+    func go(_ q: UnsafePointer<fc_query>, _ alt: UnsafePointer<fc_query>?, _ consonants: UnsafePointer<fc_query>? = nil) -> Int {
       boosts.withUnsafeBufferPointer { b in
         (x ?? []).withUnsafeBufferPointer { e in
           Int(fc_search(
-            &core.main.index, &core.korean.index, core.item, q, alt, b.isEmpty ? nil : b.baseAddress,
+            &core.main.index, &core.korean.index, core.item, q, alt, &core.initials.index, consonants, b.isEmpty ? nil : b.baseAddress,
             e.isEmpty ? nil : e.baseAddress, Int32(Self.leadCutoff), UInt32(limit), best))
         }
       }
@@ -400,7 +408,11 @@ extension Catalog {
     if let quick { return quick }
     let q = Query(text)
     guard !q.key.isEmpty else { return nil }
-    if matchLayouts, let a = q.alternate { let alt = Query(a); return with(q) { p in with(alt) { go(p, $0) } } }
+    if matchLayouts, let a = q.alternate { 
+      let alt = Query(a)
+      guard let c = Dubeolsik.consonants(text).map(Query.init) else { return with(q) { p in with(alt) { go(p, $0) } } }
+      return with(q) { p in with(alt) { a in with(c) { go(p, a, $0) } } }
+    }
     return with(q) { go($0, nil) }
   }
 }

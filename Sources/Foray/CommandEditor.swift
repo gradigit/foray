@@ -104,6 +104,7 @@ struct AgentEditor: View {
         FieldRow("Word", text: $item.word.word, prompt: "claude")
         FieldRow("Resume", text: $item.word.resume, prompt: "clauder")
         FieldRow("Continue last", text: $item.word.continueLast, prompt: "claude --continue")
+        FieldRow("Ask", text: Binding(get: { item.word.ask ?? "" }, set: { item.word.ask = $0.isEmpty ? nil : $0 }), prompt: "ask")
       }
       Text("You type the word and the resume word in Foray, so each is a single word. Your shell runs all three.")
         .font(.callout).quiet().fixedSize(horizontal: false, vertical: true)
@@ -117,7 +118,7 @@ struct AgentEditor: View {
   }
 }
 
-private struct FieldRow: View {
+struct FieldRow: View {
   let title, prompt: String
   @Binding var text: String
   init(_ title: String, text: Binding<String>, prompt: String) { (self.title, _text, self.prompt) = (title, text, prompt) }

@@ -12,8 +12,8 @@ final class IconTests: XCTestCase {
   func testEveryCommandHasASignOfItsOwn() {
     let ids = Actions.shared.rows.filter { $0.target.hasPrefix(actionTargetPrefix) }.map { String($0.target.dropFirst(actionTargetPrefix.count)) }
     XCTAssertGreaterThan(ids.count, 15)
-    for id in ids where !id.hasPrefix("spotify:") && !id.hasPrefix("window:") {  // Spotify's rows wear its icon
-      XCTAssertNotNil(Icons.signs[id], id)
+    for id in ids where !id.hasPrefix("spotify:") && !id.hasPrefix("window:") && !id.hasPrefix("output:") && !id.hasPrefix("input:") {  // Spotify's rows wear its icon
+      XCTAssertTrue(Icons.signs[id] != nil || Addons.all.contains { $0.signs[id] != nil }, id)
     }
     XCTAssertEqual(Set(Icons.signs.values.map(\.0)).count, Icons.signs.count, "no sign twice")
     for (name, id, _) in Actions.layouts where !["undo", "send_left", "send_right"].contains(id) { XCTAssertNotNil(Icons.part(id), name) }

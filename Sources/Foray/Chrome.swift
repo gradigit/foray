@@ -420,6 +420,8 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
   private var stale = true
   private var shown: Command?
   private var shownHint: String?
+  private var shownLevel: String?
+  private var shownPlace: String?
   private var shownIcon: String?
   private var showingFiles = false
   private static var pending = [String: [(NSImage) -> Void]]()
@@ -530,18 +532,19 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
     if let hint { text.append(Self.line("  " + hint, Self.infoFont, on ? Ink.selectedDetail : resultDetailColor)) }
     return text
   }
-  func show(_ item: Command, fileScope: Bool, query: String = "", iconApp: String? = nil) {
+  func show(_ item: Command, fileScope: Bool, query: String = "", iconApp: String? = nil, place: String? = nil) {
     let iconApp = iconApp.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
     let sameTarget = shown?.target == item.target && shownIcon == iconApp
-    let hint = fileScope ? nil : item.matchedAlias(for: query)
+    let hint = fileScope || place != nil ? nil : item.matchedAlias(for: query)
+    let level = item.target.hasPrefix(actionTargetPrefix) ? Controls.shared.level(item.target) : nil
     if sameTarget && showingFiles == fileScope && shown?.name == item.name && shown?.key == item.key
-      && shownHint == hint
+      && shownHint == hint && shownLevel == level && shownPlace == place && Addons.of(item.target)?.restless != true
     {
       return
     }
     shown = item
     shownIcon = iconApp
-    shownHint = hint
+    (shownHint, shownLevel, shownPlace) = (hint, level, place)
     showingFiles = fileScope
     // The icon is the character itself, so the name need not repeat it
     let sign = item.target.hasPrefix(copyTargetPrefix) && !item.name.hasPrefix("= ") ? item.name.range(of: "  ") : nil
@@ -549,18 +552,26 @@ final class ResultRow: NSButton, NSViewToolTipOwner {
     let web = item.target.hasPrefix("https://")
     let app = !web && item.target.hasSuffix(".app")
     let ext = (item.target as NSString).pathExtension.lowercased()
-    if item.target.hasPrefix(copyTargetPrefix) {
+    if let place {
+      detail = place
+    } else if item.target.hasPrefix(copyTargetPrefix) {
       detail = item.name.hasPrefix("= ") ? "Calculator" : "Emoji"
     } else if item.target.hasPrefix(timerTargetPrefix) {
       detail = "Timer"
-    } else if item.target.hasPrefix(veilTargetPrefix) {
-      detail = "Veil"
+    } else if item.target.hasPrefix(meetingTargetPrefix) {
+      detail = Meetings.shared.detail(item.target)
+    } else if item.target.hasPrefix(snippetTargetPrefix) {
+      detail = "Snippet"
+    } else if item.target.hasPrefix(askTargetPrefix) {
+      detail = "Agent"
+    } else if let addon = Addons.of(item.target) {
+      detail = addon.detail(item.target)
     } else if item.target.hasPrefix(processTargetPrefix) {
       detail = Processes.shared.detail(item.target) ?? ""
-    } else if item.target.hasPrefix(SpotifySearch.target) {
-      detail = SpotifySearch.shared.detail(item.target) ?? "Spotify"
     } else if [Updates.target, FirstRun.target].contains(item.target) {
       detail = "Foray"
+    } else if let level {
+      detail = level
     } else if item.target.hasPrefix(actionTargetPrefix) {
       detail =
         item.target.contains("spotify") ? "Spotify" : item.target.contains("media") ? "Media"

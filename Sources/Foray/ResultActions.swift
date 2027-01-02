@@ -4,6 +4,10 @@ import Catalog
 extension Command {
   var primaryAction: String {
     if target == settingsTarget { return "Open Settings" }
+    if target.hasPrefix(snippetTargetPrefix) { return "Paste" }
+    if target.hasPrefix(askTargetPrefix) { return "Ask" }
+    if target.hasPrefix(meetingTargetPrefix) { return Meetings.shared.detail(target) == "Join" ? "Join" : "Open Calendar" }
+    if let verb = Addons.of(target)?.verb(target) { return verb }
     if target.hasPrefix(themeTargetPrefix) { return "Use Theme" }
     if target == Updates.target { return Updates.shared.news == nil ? "Check" : "See What’s New" }
     if target.hasPrefix(actionTargetPrefix), target != FirstRun.target { return "Run" }
@@ -33,7 +37,7 @@ final class ResultActions: NSObject {
       option.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
     add(item.primaryAction, "return", #selector(performPrimary))
-    if let url = item.url, item.target != settingsTarget {
+    if let url = item.url, item.target != settingsTarget, !item.target.hasPrefix(snippetTargetPrefix), !item.target.hasPrefix(askTargetPrefix), !item.target.hasPrefix(meetingTargetPrefix) {
       if url.isFileURL { add("Reveal in Finder", "folder", #selector(reveal)) }
       add(url.isFileURL ? "Copy Path" : "Copy Link", "doc.on.doc", #selector(copyLocation))
     }

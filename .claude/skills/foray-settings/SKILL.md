@@ -33,11 +33,16 @@ the defaults and is rewritten by updates; never edit that one.
 | --- | --- |
 | `toggle` | The hotkey that opens Foray: modifiers `cmd` `ctrl` `option` `shift`, joined with `+` |
 | `commands` | Quicklinks. `target` is an `https://` link, an app, a file or a folder (`~` works, and it must exist). Never a shell command. A link with `?q={query}` takes words after its alias. Aliases are unique across the file; `key` is optional |
-| `agents` | Words that start a coding agent in a project, each `{"word", "name", "resume", "continue"}`. They are typed into a new Ghostty tab, so the user's shell aliases work. `word` and `resume` are single words that run as they are; to run something longer, add `command` or `resumeCommand` |
+| `agents` | Words that start a coding agent in a project, each `{"word", "name", "resume", "continue"}`. They are typed into a new Ghostty tab, so the user's shell aliases work. `word` and `resume` are single words that run as they are; to run something longer, add `command` or `resumeCommand`. An `ask` word sends the question typed after it to that agent in a background tab, in `~/ai-temp` or else the home folder |
+| `hotkeys` | A hotkey for anything that isn't a quicklink, by what it opens: `{"mute": "ctrl+option+m", "snippet:Address": "ctrl+option+a", "/System/Applications/Notes.app": "ctrl+option+n"}`. `--check` lists the command ids when one is wrong |
+| `snippets` | Text pasted by name or alias: `{"name": "Address", "alias": "addr", "text": "..."}`. `{date}` and `{time}` become today's. The file is plain text: never put passwords or API keys in one |
+| `screenshotsFolder` | Where the Screenshots row goes. Without it: where macOS saves them, or a folder called Screenshots in there |
 | `projectFolders` | Folders whose subfolders are projects, default `["~/Projects"]` |
-| `folders` | Folders searched by `/name` and `?document` |
+| `findFiles` | `true` finds every file and folder in the home folder by name: among the results from the third letter on, and with `/name` and `?document`. Foray reads names only, once, then follows what changes. macOS asks the user about some folders. Off by default; turning it off deletes the list. `--files binance rate` prints what words find |
+| `folders` | Folders whose direct contents `/` and `?` show; without `findFiles` they search only there |
 | `searchPrefix`, `searchURL`, `altSearchURL`, `commandBrowser`, `optionBrowser` | Web search. Browsers are bundle ids |
-| `excludedApps`, `disabledFeatures` | Apps to hide by name; built-in groups to turn off: `system` `caffeinate` `nightShift` `spotify` `media` `folders` `processes` `calculator` `emoji` `timers` `windows` `warmAgent` |
+| `excludedApps`, `disabledFeatures` | Apps to hide by name; built-in groups to turn off: `system` `controls` (sound, brightness, wireless) `caffeinate` `nightShift` `spotify` `media` `folders` `processes` `calculator` `emoji` `timers` `meetings` `windows` `warmAgent` |
+| `spotifyClientID` | The Client ID of the user's own Spotify app, for `sp`. Only the user can make the app and sign in: read [the guide](https://github.com/gradigit/foray/blob/main/docs/spotify.md) with them, write the ID here, then they press Connect in Settings → Spotify. Never ask for the client secret or put it in the file |
 | `theme` | The look: `glass`, `last-light`, `condense`, `night-walk`, `classic`, or a folder in `Themes`. To design one, read `Themes/AGENTS.md` |
 | `rows`, `adaptive`, `korean`, `glossy`, `lidAwakeMinBattery` | 4 to 8 rows; learn from use; match Korean typed on an English layout and back; dark gloss; battery % at which lid-closed awake stops |
 
@@ -49,7 +54,7 @@ Keyboard → Keyboard Shortcuts → Spotlight.
 
 ## Needs another app
 
-These stay hidden until it is installed: coding agents (Ghostty), window layouts (LiquidBar), Spotify controls (Spotify).
+These stay hidden until it is installed: coding agents (Ghostty), window layouts (LiquidBar), Spotify's controls and `sp` (Spotify; `sp` also needs `spotifyClientID`).
 
 ## Lid-closed awake
 
@@ -68,6 +73,28 @@ If they set `disablesleep` by hand before, `sudo pmset -a disablesleep 0` first,
 running in a closed bag gets hot; say so.
 
 To undo: `sudo rm /etc/sudoers.d/foray-pmset`.
+
+## Sound, brightness and wireless
+
+Built in, with no settings of their own: `volume up`, `volume 40`, `mute`, `brightness 60`, `wifi off` and more, in English and Korean.
+`/Applications/Foray.app/Contents/MacOS/Foray --controls` prints what each is set to, and `--controls volumeup` does one. External displays
+can only be dimmed if macOS itself can dim them. Turning Wi-Fi or Bluetooth off can cut off the user or you: only when asked.
+
+## From another program
+
+The running app answers on `~/Library/Application Support/Foray/control.sock`, only to programs of the same user: one line of JSON in,
+one line out, then it closes. `/Applications/Foray.app/Contents/MacOS/Foray --ask '{"do":"state"}'` does it from a shell.
+
+`{"do":"caffeinate","on":true,"minutes":120}` · `{"do":"lidAwake","on":false}` · `{"do":"keepDisplayOn","on":true}` ·
+`{"do":"timer","minutes":1.5,"label":"tea"}` · `{"do":"cancelTimer","id":3}`, or `"all"`
+
+Without `minutes` it stays on until stopped. Every answer holds the whole state, with times in Unix seconds (`until` is null for "until
+stopped"), and `"ok":false` comes with `why`, a sentence to show the user.
+
+## When something didn't work
+
+`~/Library/Application Support/Foray/log.txt` says what timers and these controls did and why one failed. It stays small, and leaves
+out what was typed.
 
 ## Permissions and updates
 

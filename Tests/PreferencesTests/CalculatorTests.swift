@@ -102,17 +102,17 @@ final class CalculatorTests: XCTestCase {
     defer { Actions.shared.disabled = [] }
     XCTAssertNil(Calculator.row("2+2"))
   }
-  /// A tab, song or app that changes in the background reloads the app list. "sp " and "veil " lost their rows to it.
+  /// A tab, song or app that changes in the background reloads the app list. Some modes lost their rows to it.
   @MainActor
   func testModesKeepTheirRowsWhenAppsReload() throws {
     _ = NSApplication.shared
-    let catalog = Catalog([Command("Veil", "/Applications/Veil.app"), Command("Spotify", "/Applications/Spotify.app"), Command("Kit", "/tmp")])
+    let catalog = Catalog([Command("Spotify", "/Applications/Spotify.app"), Command("Kit", "/tmp")])
     let palette = Palette(catalog, [])
     func member<T>(_ name: String) throws -> T {
       try XCTUnwrap(Mirror(reflecting: palette).children.first { $0.label == name }?.value as? T)
     }
     let field: NSTextField = try member("field")
-    for text in ["sp ", "veil ", "veil clock", "k ", ": smile", "g slack"] {
+    for text in ["k ", ": smile", "g slack"] {
       field.stringValue = text
       palette.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
       let before: [Command] = try member("matches")

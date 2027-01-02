@@ -76,21 +76,17 @@ final class ProjectTests: XCTestCase {
   }
   func testMissingCompanionsHideTheirRows() {
     agents = testWords.map(Agent.init)
-    defer { Companions.refresh { _ in true }; Companions.veil = true }
+    defer { Companions.refresh { _ in true } }
     Companions.refresh { _ in true }
     let all = Set(Actions.shared.rows.map(\.name))
-    XCTAssertTrue(all.isSuperset(of: ["Left Half", "Spotify Next Track", "Toggle Now Playing Overlay"]))
+    XCTAssertTrue(all.isSuperset(of: ["Left Half", "Spotify Next Track"]))
     Companions.refresh { _ in false }
-    Companions.veil = false
     let few = Set(Actions.shared.rows.map(\.name))
-    XCTAssertTrue(few.isDisjoint(with: ["Left Half", "Spotify Next Track", "Toggle Now Playing Overlay"]))
+    XCTAssertTrue(few.isDisjoint(with: ["Left Half", "Spotify Next Track"]))
     XCTAssertTrue(few.isSuperset(of: ["Lock Mac", "Stay Awake with Lid Closed", "Caffeinate", "Media Next"]))
     XCTAssertNil(agentIntent("ccy term"))
-    XCTAssertNil(SpotifySearch.query("sp jazz"))
-    XCTAssertNil(VeilAsk.query("veil clock"))
     Companions.refresh { $0 == "com.spotify.client" }
     XCTAssertTrue(Actions.shared.rows.contains { $0.name == "Spotify Next Track" })
-    XCTAssertFalse(Actions.shared.rows.contains { $0.name == "Toggle Now Playing Overlay" })
   }
   func testLidAwakeGoesOnAfterAnUpdateOnly() {
     let now = Date(timeIntervalSince1970: 1_000_000)
@@ -227,8 +223,7 @@ final class ExtrasTests: XCTestCase {
     XCTAssertEqual(Timers.shared.typedRow("timer 25m tea")?.name, "Start 25 min timer — tea")
     XCTAssertEqual(Timers.shared.typedRow("timer 2h")?.name, "Start 2 h timer")
     XCTAssertNil(Timers.shared.typedRow("timer soon"))
-    XCTAssertTrue(Emoji.all.count > 1000)
-    XCTAssertTrue(Emoji.catalog.search("thumbs up").first?.name.hasPrefix("👍") == true)
+    XCTAssertTrue(Emoji.search("thumbs up").first?.name.hasPrefix("👍") == true)
   }
 
   func testRowIconIsSmallAndDrawn() {

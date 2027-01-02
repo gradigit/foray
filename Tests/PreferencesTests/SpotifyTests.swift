@@ -5,53 +5,30 @@ import XCTest
 @testable import Foray
 
 final class SpotifyTests: XCTestCase {
-  func testLikeAliasesAndFeatureSwitch() {
-    let actions = Actions()
-    let target = actionTargetPrefix + "spotify:like"
-    let catalog = Catalog(actions.rows)
-    for query in ["like", "save song", "spotify like", "spotify save", "unlike", "좋아요"] {
-      XCTAssertEqual(catalog.search(query).first?.target, target, query)
-    }
-    XCTAssertEqual(catalog.search("play").first?.target, actionTargetPrefix + "spotify:playpause")
-    actions.disabled.insert(.spotify)
-    XCTAssertFalse(actions.rows.contains { $0.target == target })
-  }
-
-  func testLikeOnlyTargetsSpotify() {
-    var events: [CGEvent] = []
-    func record(_ event: CGEvent, _ pid: pid_t) {
-      XCTAssertEqual(pid, 123)
-      events.append(event)
-    }
-    XCTAssertFalse(Actions.postSpotifyLike(bundleID: "com.apple.finder", pid: 123, post: record))
-    XCTAssertFalse(Actions.postSpotifyLike(bundleID: "com.spotify.client", pid: -1, post: record))
-    XCTAssertTrue(events.isEmpty)
-    XCTAssertTrue(Actions.postSpotifyLike(bundleID: "com.spotify.client", pid: 123, post: record))
-    XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
-    for event in events {
-      XCTAssertEqual(event.getIntegerValueField(.keyboardEventKeycode), 11)
-      XCTAssertEqual(event.flags, [.maskAlternate, .maskShift])
-    }
-  }
-
-  func testLikeRowSaysWhatItDoes() {
-    let song = "spotify:track:1"
-    XCTAssertEqual(Actions.likeRow(nil, song: "A").does, .toggle)
-    XCTAssertEqual(Actions.likeRow(.init(connected: true, track: song, liked: nil), song: "A").does, .nothing)
-    let liked = Actions.likeRow(.init(connected: true, track: song, liked: true), song: "A")
-    XCTAssertTrue(liked.name.contains("Remove"))
-    XCTAssertEqual(liked.does, .tell("remove \(song)"))
-    XCTAssertEqual(Actions.likeRow(.init(connected: true, track: song, liked: false), song: "A").does, .tell("save \(song)"))
-  }
-
-  func testSearchPrefixAndRows() {
+  func testSearchPrefixAndRows() throws {
+    defer { Companions.refresh { _ in true } }
+    Companions.refresh { _ in true }
     XCTAssertEqual(SpotifySearch.query("sp daft punk "), "daft punk")
     XCTAssertEqual(SpotifySearch.query("SP "), "")
+    XCTAssertEqual(SpotifySearch.query("스포티파이 재즈"), "재즈")
     XCTAssertNil(SpotifySearch.query("spotify"))
-    XCTAssertTrue(SpotifySearch.problem(["error": "connect"])!.target.hasSuffix("overlay:settings"))
+    XCTAssertEqual(SpotifySearch.problem(["error": "No", "fix": "spotify:settings"])?.target, actionTargetPrefix + "spotify:settings")
+    XCTAssertEqual(SpotifySearch.problem(["error": "No"])?.target, SpotifySearch.trouble)
     XCTAssertNotNil(SpotifySearch.problem(nil))
     XCTAssertNil(SpotifySearch.problem(["rows": []]))
-    XCTAssertNil(SpotifySearch.ask(["do": "x"], path: "/nonexistent.sock"))
+    Companions.refresh { _ in false }
+    XCTAssertNil(SpotifySearch.query("sp jazz"), "not without the app")
+  }
+  func testAQuicklinkOfThatNameWins() throws {
+    defer { SpotifySearch.taken = false }
+    Companions.refresh { _ in true }
+    func settings(_ alias: String) throws -> Settings {
+      try JSONDecoder().decode(Settings.self, from: Data(#"{"toggle":"cmd+space","folders":[],"commands":[{"name":"S","target":"https://e.com/{query}","aliases":["\#(alias)"]}]}"#.utf8))
+    }
+    SpotifyRows.use(try settings("sp"))
+    XCTAssertNil(SpotifySearch.query("sp jazz"))
+    SpotifyRows.use(try settings("other"))
+    XCTAssertNotNil(SpotifySearch.query("sp jazz"))
   }
 
   func testShuffleRow() {

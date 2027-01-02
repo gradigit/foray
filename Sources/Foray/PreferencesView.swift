@@ -14,6 +14,7 @@ private struct SettingsBody: View {
   @Environment(\.tones) private var tones
   @State private var command: CommandEdit?
   @State private var agent: AgentEdit?
+  @State private var snippet: SnippetEdit?
 
   var body: some View {
     HStack(spacing: 0) {
@@ -33,6 +34,7 @@ private struct SettingsBody: View {
     }
     .background { Ground() }
     .sheet(item: $command) { item in Toned { CommandEditor(item: item, submit: model.keep) }.environmentObject(model) }
+    .sheet(item: $snippet) { item in Toned { SnippetEditor(item: item, submit: model.keep) }.environmentObject(model) }
     .sheet(item: $agent) { item in Toned { AgentEditor(item: item, submit: model.keep) }.environmentObject(model) }
   }
   private func reveal(_ spot: String, _ page: ScrollViewProxy) {
@@ -61,9 +63,12 @@ private struct SettingsBody: View {
     case .appearance: AppearancePage()
     case .search: SearchPage()
     case .links: LinksPage(editing: $command)
+    case .hotkeys: HotkeysPage()
+    case .snippets: SnippetsPage(editing: $snippet)
     case .web: web
     case .projects: projects
     case .files: FilesPage()
+    case .spotify: SpotifyPage()
     case .permissions: PermissionsPage().buttonStyle(SmallButton())
     case .file: FilePage()
     }
@@ -130,7 +135,7 @@ private struct SettingsBody: View {
         HStack {
           VStack(alignment: .leading, spacing: 2) {
             Text(item.word.name)
-            Text("\(item.word.word)  ·  resume \(item.word.resume)  ·  continue \(item.word.continueLast)").font(.callout).quiet()
+            Text("\(item.word.word)  ·  resume \(item.word.resume)  ·  continue \(item.word.continueLast)" + (item.word.ask.map { "  ·  ask \($0)" } ?? "")).font(.callout).quiet()
           }.lineLimit(1).accessibilityElement(children: .combine)
           Spacer()
           Button("Edit…") { agent = item }.accessibilityLabel("Edit \(item.word.name)")
@@ -142,7 +147,7 @@ private struct SettingsBody: View {
     } header: {
       Text("Agents")
     } footer: {
-      Note("Type a word with a project, such as “claude foray”, to start that agent there in a new Ghostty tab. ⌘↩ continues the last session. Your shell runs the words, so its aliases work.")
+      Note("Type a word with a project, such as “claude foray”, to start that agent there in a new Ghostty tab. ⌘↩ continues the last session. Its ask word sends a question from anywhere, such as “ask why is the sky blue”, and leaves you where you are. Your shell runs the words, so its aliases work.")
     }
   }
 }
@@ -199,7 +204,13 @@ private struct SearchPage: View {
 
 private struct FilesPage: View {
   @EnvironmentObject private var model: PreferencesModel
+  @State private var line = Files.shared.line
   var body: some View {
+    Section {
+      Row(.findFiles) { Switch(.findFiles, \.findFiles) }
+    } footer: {
+      Note(line).onReceive(NotificationCenter.default.publisher(for: Files.changed)) { _ in line = Files.shared.line }
+    }
     Section {
       ForEach(model.draft.folders, id: \.self) { folder in
         HStack {
@@ -214,11 +225,12 @@ private struct FilesPage: View {
     } header: {
       Text(Setting.folders.title)
     } footer: {
-      Note("Only what is directly inside them, read when you type / or ?.")
+      Note("What is directly inside them is shown when you type / or ? alone. Without finding any file by name, / and ? search only here.")
     }
     Section("What to show") {
       Entry(.extensions, \.extensions)
       Entry(.ignored, \.ignored, prompt: "AGENTS.md, CLAUDE.md")
+      Entry(.screenshots, \.screenshots, prompt: (Actions.usualScreenshots as NSString).abbreviatingWithTildeInPath, width: 260)
     }
   }
   private func add() {

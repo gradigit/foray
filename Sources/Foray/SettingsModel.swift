@@ -37,6 +37,8 @@ final class PreferencesModel: ObservableObject {
     var at = Date()
   }
   static let toggleRow = Setting.toggle.id
+  static func hotkeyRow(_ id: String) -> String { "hotkey." + id }
+  private static func hotkey(_ row: String) -> String? { row.hasPrefix("hotkey.") ? String(row.dropFirst(7)) : nil }
 
   /// Turning the page leaves its fields, so what was typed there is written.
   @Published var pane: Pane = .general { didSet { if pane != oldValue { commitAll() } } }
@@ -206,15 +208,18 @@ final class PreferencesModel: ObservableObject {
   // MARK: Shortcuts
 
   func shortcut(_ row: String) -> String {
-    row == Self.toggleRow ? draft.toggle : draft.commands.first { $0.row == row }?.key ?? ""
+    if let id = Self.hotkey(row) { return draft.hotkeys[id] ?? "" }
+    return row == Self.toggleRow ? draft.toggle : draft.commands.first { $0.row == row }?.key ?? ""
   }
   private func name(_ row: String) -> String {
-    row == Self.toggleRow ? "Show or hide Foray" : draft.commands.first { $0.row == row }?.name ?? "Shortcut"
+    if let id = Self.hotkey(row) { return Hotkeys.name(id) }
+    return row == Self.toggleRow ? "Show or hide Foray" : draft.commands.first { $0.row == row }?.name ?? "Shortcut"
   }
   /// Who has this shortcut already, other than `row`.
   func owner(of shortcut: String, besides row: String) -> (row: String, name: String)? {
     guard let wanted = try? Shortcut(shortcut) else { return nil }
     let all = [(Self.toggleRow, "Show or hide Foray", draft.toggle)] + draft.commands.map { ($0.row, $0.name, $0.key) }
+      + draft.hotkeys.map { (Self.hotkeyRow($0.key), Hotkeys.name($0.key), $0.value) }
     return all.first { $0.0 != row && !$0.2.isEmpty && (try? Shortcut($0.2)) == wanted }.map { ($0.0, $0.1) }
   }
   func record(_ value: String, for row: String) {
@@ -244,6 +249,8 @@ final class PreferencesModel: ObservableObject {
   private func set(_ value: String, for row: String, from old: String? = nil) {
     change(row, "\(name(row)): \(value.isEmpty ? "no shortcut" : Shortcut.symbols(value))") { draft in
       if row == Self.toggleRow { draft.toggle = value }
+      if let old, let id = Self.hotkey(old) { draft.hotkeys[id] = nil }
+      if let id = Self.hotkey(row) { draft.hotkeys[id] = value.isEmpty ? nil : value }
       for i in draft.commands.indices {
         if draft.commands[i].row == old { draft.commands[i].key = "" }
         if draft.commands[i].row == row { draft.commands[i].key = value }
@@ -281,6 +288,24 @@ final class PreferencesModel: ObservableObject {
     }
     refusals[agent.row] = nil
     return why
+  }
+  func keep(_ item: SnippetEdit) -> String? {
+    let isNew = !draft.snippets.contains { $0.id == item.id }
+    let why = change(item.row, (isNew ? "Added " : "Changed ") + item.name) { draft in
+      if let i = draft.snippets.firstIndex(where: { $0.id == item.id }) {
+        // Its hotkey goes by its name
+        if let key = draft.hotkeys.removeValue(forKey: "snippet:" + draft.snippets[i].name) { draft.hotkeys["snippet:" + item.name.trimmingCharacters(in: .whitespacesAndNewlines)] = key }
+        draft.snippets[i] = item
+      } else { draft.snippets.append(item) }
+    }
+    refusals[item.row] = nil
+    return why
+  }
+  func remove(_ item: SnippetEdit) {
+    change(Setting.snippets.id, "Removed " + item.name) {
+      $0.snippets.removeAll { $0.id == item.id }
+      $0.hotkeys["snippet:" + item.name] = nil
+    }
   }
   func remove(_ item: CommandEdit) { change(Setting.links.id, "Removed " + item.name) { $0.commands.removeAll { $0.id == item.id } } }
   func remove(_ agent: AgentEdit) { change(Setting.agents.id, "Removed " + agent.word.name) { $0.agents.removeAll { $0.id == agent.id } } }
@@ -364,6 +389,7 @@ final class PreferencesModel: ObservableObject {
 }
 
 extension CommandEdit { var row: String { "link." + id.uuidString } }
+extension SnippetEdit { var row: String { "snippet." + id.uuidString } }
 extension AgentEdit { var row: String { "agent." + id.uuidString } }
 
 extension Shortcut {

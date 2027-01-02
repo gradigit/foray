@@ -99,12 +99,33 @@ final class LidAwake {
     return p.terminationStatus == 0
   }
 
-  func start(minutes: Int?, quietly: Bool = false) {
-    if let level = Self.batteryPercent(), !Self.onAC(), level < minBattery {
-      if quietly { return }
-      return notice("Battery is at \(level)%, below the \(minBattery)% floor. Plug in first.")
+  private var tooLow: String? {
+    guard let level = Self.batteryPercent(), !Self.onAC(), level < minBattery else { return nil }
+    return "Battery is at \(level)%, below the \(minBattery)% floor. Plug in first."
+  }
+
+  /// For a request from another program: shows nothing, and waits for pmset away from the main thread. Says what went
+  /// wrong, or nil, on the main thread. What is on already only gets the new end.
+  func set(_ on: Bool, minutes: Int?, done: @escaping (String?) -> Void) {
+    if on, let tooLow { return done(tooLow) }
+    if !on, !isOn { return done(nil) }
+    Self.waiting.async {
+      let ok = self.pmset(on)
+      DispatchQueue.main.async {
+        if on, ok { self.begin(minutes: minutes) }
+        if !on { self.end(ok) }
+        done(ok ? nil : on ? "Lid-closed mode needs a one-time setup first. Foray Settings, Permissions, has the command to copy." : "Foray could not turn lid-closed awake off. Run: sudo pmset -a disablesleep 0")
+      }
     }
+  }
+  private static let waiting = DispatchQueue(label: "local.foray.lid", qos: .userInitiated)
+
+  func start(minutes: Int?, quietly: Bool = false) {
+    if let tooLow { return quietly ? () : notice(tooLow) }
     guard pmset(true) else { return quietly ? () : explainSetup() }
+    begin(minutes: minutes)
+  }
+  private func begin(minutes: Int?) {
     if activity == nil {
       activity = ProcessInfo.processInfo.beginActivity(
         options: .userInitiatedAllowingIdleSystemSleep, reason: "Lid-closed awake safety timer")
@@ -120,11 +141,15 @@ final class LidAwake {
   }
 
   func stop() {
+    let off = pmset(false)
+    end(off)
+    if !off { notice("Could not turn lid-closed awake off. Run: sudo pmset -a disablesleep 0") }
+  }
+  private func end(_ off: Bool) {
     timer?.invalidate()
     timer = nil
     if let activity { ProcessInfo.processInfo.endActivity(activity) }
     activity = nil
-    let off = pmset(false)
     // Turning disablesleep off under a closed lid does not put the Mac to sleep
     // by itself (reported on HN 2026); do it explicitly.
     if Self.lidClosed() {
@@ -133,11 +158,7 @@ final class LidAwake {
       p.arguments = ["sleepnow"]
       try? p.run()
     }
-    if off {
-      try? FileManager.default.removeItem(at: marker)
-    } else {
-      notice("Could not turn lid-closed awake off. Run: sudo pmset -a disablesleep 0")
-    }
+    if off { try? FileManager.default.removeItem(at: marker) }
     until = nil
     changed?()
   }

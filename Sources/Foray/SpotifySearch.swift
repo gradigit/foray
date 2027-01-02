@@ -1,11 +1,10 @@
 import AppKit
 import Catalog
 
-/// "sp " browses and searches Spotify. THUD is signed in and does the asking and playing; this talks to it
-/// over a socket file only this user can open.
+/// "sp " browses and searches Spotify. SpotifyAccount, or an add-on that is signed in already, does the asking and playing.
 ///
-/// Your playlists come from THUD's memory (under a millisecond), so they show and filter while you type;
-/// Spotify's own results follow below them. Nothing is kept here once the panel has been closed for a minute.
+/// Your playlists come from memory, so they show and filter while you type; Spotify's own results follow below them. Nothing is kept here
+/// once the panel has been closed for a minute.
 final class SpotifySearch {
   static let shared = SpotifySearch()
   static let target = actionTargetPrefix + "spotify:track-or-list:"
@@ -33,11 +32,11 @@ final class SpotifySearch {
   private var wanted: String?, asking = Set<String>(), problem: Command?
   private var forget: DispatchWorkItem?
   private let queue = DispatchQueue(label: "local.foray.spotify", qos: .userInitiated, attributes: .concurrent)
-  private static let settings = actionTargetPrefix + "overlay:settings"
+  /// The word is a quicklink's or an agent's: theirs wins.
+  static var taken = false
 
   static func query(_ text: String) -> String? {
-    guard Companions.thud, text.lowercased().hasPrefix("sp ") else { return nil }
-    return String(text.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+    Companions.spotify && !taken ? Korean.after(["sp", "스포티파이"], in: text) : nil
   }
   static func uri(_ c: Command) -> String { String(c.target.dropFirst(target.count)) }
   static func isList(_ uri: String) -> Bool {
@@ -53,6 +52,7 @@ final class SpotifySearch {
     }
   }
   func hint(_ c: Command) -> String? {
+    if c.target == Self.trouble { return place == .home ? "" : "esc Back" }
     if case .add = place { return "↩ Add · esc Back" }
     let uri = Self.uri(c)
     let back = place == .home ? "" : " · esc Back"
@@ -93,7 +93,7 @@ final class SpotifySearch {
       homeIndex = index
       let own = index.search(query, limit: 4)
       let found = search(query)
-      if let found, found.first?.target != Self.settings { latest = found }
+      if let found, found.allSatisfy({ $0.target.hasPrefix(Self.target) && $0.target != Self.trouble }) { latest = found }
       return (Self.ordered(own, found ?? Self.fitting(latest, query, details), query), found == nil)
     }
   }
@@ -130,7 +130,11 @@ final class SpotifySearch {
       DispatchQueue.main.async {
         self.asking.remove("library")
         self.problem = Self.problem(reply)
-        guard self.problem == nil, let rows = reply?["rows"] as? [[String: String]] else { self.changed?(); return }
+        guard self.problem == nil, let rows = reply?["rows"] as? [[String: String]] else {
+          self.libraryAt = Date(timeIntervalSinceNow: -27)  // again in three seconds, not at once and forever
+          self.changed?()
+          return
+        }
         self.libraryAt = Date()
         let new = rows.compactMap { r in self.command(r).map { Item(command: $0, mine: r["mine"] == "1") } }
         let same = new.map(\.command.target) == self.library?.map(\.command.target) && new.map(\.command.name) == self.library?.map(\.command.name)
@@ -232,10 +236,11 @@ final class SpotifySearch {
   }
   private func commands(_ reply: [String: Any]?) -> [Command] { (reply?["rows"] as? [[String: String]] ?? []).compactMap(command) }
 
+  static let trouble = target + "trouble"
+  /// A row that says what is wrong, and opens what helps if something does.
   static func problem(_ reply: [String: Any]?) -> Command? {
-    guard let reply else { return Command("THUD isn't answering. Is it running?", settings) }
-    guard let error = reply["error"] as? String else { return nil }
-    return Command(error == "connect" ? "Connect Spotify in the overlay settings" : error, settings)
+    guard let reply else { return Command("Spotify can’t be asked right now", trouble) }
+    return (reply["error"] as? String).map { Command($0, (reply["fix"] as? String).map { actionTargetPrefix + $0 } ?? trouble) }
   }
 
   // MARK: Moving around
@@ -272,24 +277,25 @@ final class SpotifySearch {
     goHome()
     shuffleAt = .distantPast
     forget?.cancel()
-    let work = DispatchWorkItem { [weak self] in
-      guard let self else { return }
-      self.known = [:]
-      self.latest = []
-      self.songs = nil
-      self.library = nil
-      self.shuffle = nil
-      self.details = [:]
-      self.libraryAt = .distantPast
-      self.wanted = nil
-    }
+    let work = DispatchWorkItem { [weak self] in self?.forgetAll() }
     forget = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
+  }
+
+  /// Also when someone else signs in.
+  func forgetAll() {
+    (known, latest, songs, library) = ([:], [], nil, nil)
+    (shuffle, details, wanted, problem) = (nil, [:], nil, nil)
+    (libraryAt, shuffleAt) = (.distantPast, .distantPast)
   }
 
   /// Return on a row. True when the panel should close.
   func run(_ c: Command, queue later: Bool) -> Bool {
     let uri = Self.uri(c)
+    if c.target == Self.trouble {
+      NSSound.beep()
+      return false
+    }
     if uri == "shuffle" {  // Stays open, to show the change
       if let shuffle { loadShuffle(set: !shuffle.on) }
       return false
@@ -320,35 +326,54 @@ final class SpotifySearch {
     return !later
   }
 
-  /// One JSON line out, one back. Not on the main thread.
-  static func ask(_ request: [String: Any], path: String = NSHomeDirectory() + "/.cache/agent-toast/spotify.sock") -> [String: Any]? {
-    var a = sockaddr_un()
-    a.sun_family = sa_family_t(AF_UNIX)
-    let bytes = Array(path.utf8)
-    guard bytes.count < MemoryLayout.size(ofValue: a.sun_path), var line = try? JSONSerialization.data(withJSONObject: request)
-    else { return nil }
-    withUnsafeMutableBytes(of: &a.sun_path) { $0.copyBytes(from: bytes) }
-    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { return nil }
-    defer { close(fd) }
-    var wait = timeval(tv_sec: 12, tv_usec: 0), on: Int32 = 1
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, 4)
-    let ok = withUnsafePointer(to: &a) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+  /// Not on the main thread.
+  static func ask(_ request: [String: Any]) -> [String: Any]? {
+    Addons.own.first { $0.hasSpotify }.map { $0.spotify(request) } ?? SpotifyAccount.shared.answer(request)
+  }
+}
+
+/// The list as Foray shows it.
+final class SpotifyRows: Addon {
+  private let search = SpotifySearch.shared
+  var changed: (() -> Void)? { get { search.changed } set { search.changed = newValue } }
+  /// At launch and after each change of the settings.
+  static func use(_ settings: Settings) {
+    SpotifySearch.taken = settings.commands.contains { ($0.aliases ?? []).contains { Korean.typed($0, ["sp"]) } }
+      || settings.agentWords.contains { [$0.word, $0.resume, $0.ask].contains("sp") }
+    SpotifyAccount.shared.changed = {
+      SpotifySearch.shared.forgetAll()
+      SpotifySearch.shared.changed?()
     }
-    guard ok == 0 else { return nil }
-    line.append(10)
-    guard line.withUnsafeBytes({ write(fd, $0.baseAddress!, $0.count) }) == line.count else { return nil }
-    // Everything read and parsed is let go of here, not whenever the queue next feels like it.
-    return autoreleasepool {
-      var data = Data(), buffer = [UInt8](repeating: 0, count: 16384)
-      while data.last != 10, data.count < 1 << 20 {
-        let n = read(fd, &buffer, buffer.count)
-        guard n > 0 else { break }
-        data.append(contentsOf: buffer[0..<n])
-      }
-      return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    }
+    SpotifyAccount.shared.use(clientID: settings.spotifyClientID ?? "")
+  }
+  func takes(_ text: String) -> Bool { SpotifySearch.query(text) != nil && Actions.shared.on(.spotify) }
+  func rows(_ text: String) -> (rows: [Command], more: Bool) { search.show(SpotifySearch.query(text) ?? "") }
+  func title(_ text: String) -> String? { search.title }
+  let waiting = "Asking Spotify…"
+  func left() { search.goHome() }
+  func closed() { search.closed() }
+  func more() { search.loadRest() }
+  func owns(_ target: String) -> Bool { target.hasPrefix(SpotifySearch.target) }
+  func detail(_ target: String) -> String { search.detail(target) ?? "Spotify" }
+  func hint(_ row: Command, gallery: Bool) -> String? { search.hint(row) }
+  func run(_ row: Command, from text: String, _ modifier: NSEvent.ModifierFlags?) -> AddonDoes {
+    if modifier == .option { return (search.pickPlaylist(for: row, from: text) ?? search.open(row, from: text)).map { .type($0) } ?? .stay }
+    if SpotifySearch.uri(row) == "recent", let next = search.open(row, from: text) { return .type(next) }
+    // Queueing keeps the panel open, to add several. Lists can't be queued.
+    if modifier == .command, SpotifySearch.isList(SpotifySearch.uri(row)) { return .no }
+    return search.run(row, queue: modifier == .command) ? .close({}) : .stay
+  }
+  func enter(_ row: Command, from text: String) -> String? { search.open(row, from: text) }
+  func back() -> String? { search.goBack() }
+
+  let signs: [String: (String, NSColor)] = [SpotifyAccount.settingsID: ("music.note.list", .systemGreen)]
+  var commands: [AddonCommand] {
+    guard Companions.spotify, !Addons.own.contains(where: { $0.hasSpotify }) else { return [] }
+    return [AddonCommand(feature: .spotify, name: "Spotify Settings", id: SpotifyAccount.settingsID, aliases: ["connect spotify", "spotify sign in", "스포티파이 설정", "스포티파이 연결"])]
+  }
+  func act(_ id: String) -> Bool {
+    guard id == SpotifyAccount.settingsID else { return false }
+    SettingsWindow.open?(.spotify)
+    return true
   }
 }

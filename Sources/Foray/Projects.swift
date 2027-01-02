@@ -12,6 +12,8 @@ func configureProjects(_ settings: Settings) {
   projectRoots = settings.projectRoots.map { ($0 as NSString).expandingTildeInPath }
   tempSuffix = settings.temporarySuffix
   agents = settings.agentWords.map(Agent.init)
+  Snippets.all = settings.snippets ?? []
+  Actions.screenshots = settings.screenshotsFolder.flatMap { $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath }
   SpareAgent.shared.agent = agents.first(where: \.isClaude)
 }
 
@@ -76,9 +78,11 @@ final class ProjectWatch {
 // shell aliases and profile apply.
 struct Agent {
   let alias, label, resume, resumeLast: String
+  let ask: String?
   let startCommand, resumeCommand: String
   init(_ w: AgentWord) {
     (alias, label, resume, resumeLast) = (w.word, w.name, w.resume, w.continueLast)
+    ask = w.ask.flatMap { $0.isEmpty ? nil : $0 }
     (startCommand, resumeCommand) = (w.command ?? w.word, w.resumeCommand ?? w.resume)
   }
   var isClaude: Bool { alias.hasPrefix("cc") || label.localizedCaseInsensitiveContains("claude") }

@@ -22,7 +22,7 @@ final class SearchEditor: NSTextView {
 private final class Panel: NSPanel {
   override func orderOut(_ sender: Any?) {
     super.orderOut(sender)
-    SpotifySearch.shared.closed()
+    Addons.all.forEach { $0.closed() }
   }
   override var canBecomeKey: Bool { true }
   /// Placement keeps the panel on its display. AppKit would ask the window server for the displays at every new height.
@@ -113,9 +113,11 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   var showSettings: (() -> Void)?
   private var preferences: Settings?
   /// Under a theme's gallery the list is one row, so both fit on a small display.
-  private var pageSize: Int { gallery == nil ? preferences?.rows ?? 8 : 1 }
+  private var pageSize: Int { gallery == nil && !addonGallery ? preferences?.rows ?? 8 : 1 }
   /// The preview of a theme under the launcher, while it is open.
   private(set) var gallery: ThemeGallery?
+  /// The same for an add-on's row, which draws it itself.
+  private(set) var addonGallery = false
   private var glossy: Bool
   var ranking: Ranking?
   init(_ base: Catalog, _ folders: [String], glossy: Bool = false) {
@@ -324,7 +326,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     {
       let i = self.first + n - 1
       if self.matches.indices.contains(i) {
-        if self.matches[i].target.hasPrefix(SpotifySearch.target) { self.activate(self.matches[i], nil) } else { self.open(self.matches[i]) }
+        self.open(self.matches[i])
       }
       return nil
     }
@@ -403,9 +405,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   /// A mode missing here loses its rows to apps as soon as a tab, song or app changes in the background.
   func showsApps(_ text: String) -> Bool {
     !text.hasPrefix("/") && !text.hasPrefix("?") && picking == nil && agentIntent(text) == nil
-      && emojiQuery(text) == nil && !(Actions.shared.on(.spotify) && SpotifySearch.query(text) != nil)
-      && VeilAsk.query(text) == nil && processQuery(text) == nil && searchPrefixQuery(text) == nil
-      && themeQuery(text) == nil
+      && emojiQuery(text) == nil && Addons.taking(text) == nil && processQuery(text) == nil && searchPrefixQuery(text) == nil
+      && themeQuery(text) == nil && askQuery(text) == nil
   }
 
   func replaceApps(_ catalog: Catalog) {
@@ -413,7 +414,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let text = field.stringValue
     guard showsApps(text) else { return }
     let previous = selected > 0 && matches.indices.contains(selected) ? matches[selected] : nil
-    matches = appRows(text)
+    plain = appRows(text)
+    matches = withFiles(plain, text)
     selected = previous.flatMap { old in
       matches.firstIndex { $0.target == old.target && $0.name == old.name }
     } ?? 0
@@ -451,9 +453,12 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     // A theme's edge may follow the hour, so it is drawn again each time the panel opens.
     if Theme.current.edge != nil { panel.contentView?.subviews.forEach { $0.needsDisplay = true } }
     panel.makeKeyAndOrderFront(nil)
+    Files.shared.launcher(true)
     DispatchQueue.main.async {
       WindowIndex.shared.refreshFrontmost()
       Actions.shared.refreshNowPlaying()
+      if Actions.shared.on(.controls) { Controls.shared.refresh() }
+      if Actions.shared.on(.meetings) { Meetings.shared.look(); Meetings.shared.refresh() }
     }
     if panel.firstResponder !== field.currentEditor() || field.currentEditor() == nil {
       panel.makeFirstResponder(field)
@@ -479,7 +484,13 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     rememberMove()
     if panel.isVisible { panel.orderOut(nil) }
     closeGallery()
+    Files.shared.launcher(false)
+    Files.shared.forget()
     Theme.try(nil)
+    addonGallery = false
+    Addons.all.forEach { $0.left() }
+    Emoji.closed()
+    stepped = nil
     Updates.shared.launcherClosed()
     // Clear typed text and file results outside the next hotkey's critical path.
     DispatchQueue.main.async {
@@ -507,29 +518,29 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
     switch command {
     case #selector(NSResponder.cancelOperation(_:)):
-      if gallery != nil {
+      if gallery != nil || addonGallery {
         toggleGallery()
       } else if let picking {
         self.picking = nil
         field.stringValue = picking.query
         field.currentEditor()?.moveToEndOfDocument(nil)
         update()
-      } else if SpotifySearch.query(field.stringValue) != nil, let text = SpotifySearch.shared.goBack() {
-        setSpotify(text)
+      } else if let text = Addons.taking(field.stringValue)?.back() {
+        type(addon: text)
       } else {
         panel.orderOut(nil)
       }
     case #selector(NSResponder.insertTab(_:)):
-      if galleryTheme != nil {
+      if galleryTheme != nil || addonRow != nil {
         toggleGallery()
         return true
       }
       guard matches.indices.contains(selected),
-        let text = SpotifySearch.shared.open(matches[selected], from: field.stringValue)
+        let text = Addons.of(matches[selected].target)?.enter(matches[selected], from: field.stringValue)
       else { return false }
-      setSpotify(text)
+      type(addon: text)
     case #selector(NSResponder.insertNewline(_:)):
-      if !unfold(), matches.indices.contains(selected) { activate(matches[selected], nil) }
+      if !unfold(), matches.indices.contains(selected) { activate(matches[selected], nil) } else if matches.isEmpty, hits.text != field.stringValue, scopeQuery(field.stringValue) != nil, wantsFiles(field.stringValue) { openFirst = true }
     case #selector(NSResponder.moveDown(_:)): select(1)
     case #selector(NSResponder.moveUp(_:)): select(-1)
     default: return false
@@ -588,34 +599,115 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   @objc private func click(_ b: NSButton) {
     if matches.indices.contains(first + b.tag) { activate(matches[first + b.tag], nil) }
   }
-  private var web: Settings? { preferences }
-  /// ": smile" searches emoji and symbols.
-  private func emojiQuery(_ text: String) -> String? {
-    guard Actions.shared.on(.emoji), text.hasPrefix(": ") || text == ":" else { return nil }
-    return String(text.dropFirst(min(2, text.count))).trimmingCharacters(in: .whitespaces)
+  // MARK: Files by name
+
+  var turnOnFiles: (() -> Void)?
+  /// What was found for `text`, and every row of it that may be on screen.
+  private var hits: (text: String, scope: Character?, rows: [Command]) = ("", nil, [])
+  private var fromDisk = Set<String>()
+  /// The list without files, for the text that is typed.
+  private var plain = [Command]()
+  /// Return was pressed before the files had come.
+  private var openFirst = false
+  private func scopeQuery(_ text: String) -> String? {
+    text.hasPrefix("/") || text.hasPrefix("?") ? String(text.dropFirst()).trimmingCharacters(in: .whitespaces) : nil
   }
-  /// "k " or "kill " opens the process list.
+  /// Among apps and commands, files come in from the third letter on, or the second Korean syllable, and not below an answer.
+  private func wantsFiles(_ text: String) -> Bool {
+    guard Files.shared.ready else { return false }
+    if let query = scopeQuery(text) { return !Files.spellings(query, layouts: false).isEmpty }
+    guard showsApps(text) else { return false }
+    let t = text.trimmingCharacters(in: .whitespaces)
+    guard t.count > 2 || (t.count == 2 && t.unicodeScalars.allSatisfy { (0xac00...0xd7a3).contains($0.value) }) else { return false }
+    return ![copyTargetPrefix, timerTargetPrefix, urlTargetPrefix].contains { plain.first?.target.hasPrefix($0) == true }
+  }
+  /// Below the five best apps and commands, or below the web search when there are none: what Return does stays the same.
+  private func withFiles(_ rows: [Command], _ text: String) -> [Command] {
+    guard wantsFiles(text) else { return rows }
+    if hits.text != text {  // until the new ones come: those of before that still fit
+      let words = (scopeQuery(text) ?? text).lowercased().split(separator: " ")
+      let scope = scopeQuery(text) == nil ? nil : text.first
+      guard hits.scope == scope, !words.isEmpty else { return rows }
+      hits = ("", scope, hits.rows.filter { row in words.allSatisfy { row.target.range(of: $0, options: .caseInsensitive) != nil } })
+    }
+    if scopeQuery(text) != nil { return hits.rows }
+    let known = Set(rows.map(\.target)), files = hits.rows.prefix(40).filter { !known.contains($0.target) }
+    let at = rows.first?.target.hasPrefix(searchTargetPrefix) == true ? 1 : min(5, rows.last?.target.hasPrefix(searchTargetPrefix) == true ? rows.count - 1 : rows.count)
+    return Array(rows[..<at]) + files + Array(rows[at...])
+  }
+  private func askFiles(_ text: String) {
+    openFirst = false
+    guard wantsFiles(text) else { return Files.shared.forget() }
+    let documents = text.hasPrefix("?") ? preferences?.documentExtensions ?? Settings.defaultExtensions : nil
+    Files.shared.search(scopeQuery(text) ?? text, endings: documents, layouts: preferences?.korean != false) { [weak self] found in
+      guard let self, self.renderedQuery == text else { return }
+      let hidden = Set((self.preferences?.ignoredFiles ?? []).map { $0.lowercased() })
+      var rows = found.filter { !hidden.contains($0.command.name.lowercased()) }
+      if let ranking = self.ranking {
+        let often = ranking.boosts(mode: "file")
+        if rows.contains(where: { often[$0.command.target] != nil }) {
+          rows = rows.enumerated().map { ($0, $1, $1.score + 80 * (often[$1.command.target] ?? 0)) }.sorted { ($0.2, $1.0) > ($1.2, $0.0) }.map(\.1)
+        }
+      }
+      let list = rows.map(\.command)
+      let same = self.hits.text == text && self.hits.rows.map(\.target) == list.map(\.target)
+      self.hits = (text, self.scopeQuery(text) == nil ? nil : text.first, list)
+      self.fromDisk = Set(list.map(\.target))
+      if !same { self.place(text) }
+      if self.openFirst, let row = self.matches.first { self.openFirst = false; self.activate(row, nil) }
+    }
+  }
+  /// Puts the files that came into the list, and keeps the chosen row chosen.
+  private func place(_ text: String) {
+    let keep = selected > 0 && matches.indices.contains(selected) ? matches[selected] : nil, before = matches.map(\.target)
+    matches = withFiles(plain, text)
+    selected = keep.flatMap { old in matches.firstIndex { $0.target == old.target && $0.name == old.name } } ?? 0
+    first = selected / pageSize * pageSize
+    empty.stringValue = "No matches. Try fewer letters or change the search scope."
+    empty.isHidden = !matches.isEmpty
+    if matches.map(\.target) != before || matches.isEmpty { render() }
+  }
+  /// The list became ready, or files came and went while the launcher is open.
+  func filesChanged() {
+    guard panel.isVisible, wantsFiles(field.stringValue) else { return }
+    askFiles(field.stringValue)
+  }
+  /// For tests and pictures.
+  var rowsForTests: [Command] { matches }
+
+  private var web: Settings? { preferences }
+  /// ":smile" searches emoji. The colon wins over agent and web search words.
+  private func emojiQuery(_ text: String) -> String? {
+    picking == nil && Actions.shared.on(.emoji) ? Emoji.query(in: text) : nil
+  }
+  /// "ask why is the sky blue"
+  private func askQuery(_ text: String) -> (agent: Agent, question: String)? { picking == nil ? Ask.query(text) : nil }
+  private func timerRow(_ text: String) -> Command? { Actions.shared.on(.timers) ? Timers.shared.typedRow(text) : nil }
+  /// A timer's label may end in an agent's word ("timer 5m claude"): it stays a timer.
+  private func agentIntent(_ text: String) -> (agent: Agent, resume: Bool, rest: String)? {
+    guard let found = Foray.agentIntent(text) else { return nil }
+    return emojiQuery(text) == nil && timerRow(text) == nil && askQuery(text) == nil ? found : nil
+  }
+  /// "k ", "kill " or "종료 " opens the process list.
   private func processQuery(_ text: String) -> String? {
-    guard Actions.shared.on(.processes), let space = text.firstIndex(of: " ") else { return nil }
-    let word = String(text[..<space])
-    guard ["k", "kill"].contains((Dubeolsik.keys(word) ?? word).lowercased()) else { return nil }
-    return String(text[text.index(after: space)...]).trimmingCharacters(in: .whitespaces)
+    Actions.shared.on(.processes) ? Korean.after(["k", "kill", "종료", "프로세스"], in: text) : nil
   }
   /// "g slack pricing" → "slack pricing" (the prefix is configurable).
   /// Also the suffix form: "slack pricing g".
   private func searchPrefixQuery(_ text: String) -> String? {
     let prefix = (web?.prefixForSearch ?? "g").lowercased()
-    guard !prefix.isEmpty else { return nil }
+    guard !prefix.isEmpty, askQuery(text) == nil else { return nil }
     func isPrefix(_ word: Substring) -> Bool {
       (Dubeolsik.keys(String(word)) ?? String(word)).lowercased() == prefix
     }
+    if let query = Korean.after(["검색"], in: text) { return query }
     if let space = text.firstIndex(of: " "), isPrefix(text[..<space]) {
       return String(text[text.index(after: space)...]).trimmingCharacters(in: .whitespaces)
     }
     let trimmed = text.trimmingCharacters(in: .whitespaces)
     // "5 lb to g" is a conversion, not a search for "5 lb to".
     if let space = trimmed.lastIndex(of: " "), isPrefix(trimmed[trimmed.index(after: space)...]),
-      Calculator.row(text) == nil
+      Calculator.row(text) == nil, emojiQuery(text) == nil, timerRow(text) == nil
     {
       let rest = trimmed[..<space].trimmingCharacters(in: .whitespaces)
       return rest.isEmpty ? nil : rest
@@ -637,8 +729,16 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     guard !text.isEmpty else { return base.items }
     var lead = Actions.shared.typedRows(text)
     if let answer = Calculator.row(text) { lead.insert(answer, at: 0) }
-    if Actions.shared.on(.timers), let timer = Timers.shared.typedRow(text) { lead.insert(timer, at: 0) }
-    return lead + withWebRows(base.search(text, limit: 128, learned: ranking?.learned(text) ?? [:]), text)
+    if let timer = timerRow(text) { lead.insert(timer, at: 0) }
+    var found = base.search(text, limit: 128, learned: ranking?.learned(text) ?? [:])
+    if let row = Phrases.row(text) {
+      // Something of yours with exactly this name or alias stays first
+      let word = text.trimmingCharacters(in: .whitespaces).lowercased()
+      let own = found.firstIndex { c in !c.target.hasPrefix(actionTargetPrefix) && ([c.name] + (c.aliases ?? [])).contains { $0.lowercased() == word } }.map { found.remove(at: $0) }
+      found.removeAll { $0.target == row.target }
+      found = [own, row].compactMap { $0 } + found
+    }
+    return lead + withWebRows(found, text)
   }
   /// A typed URL leads (after an exact name match); the search fallback trails.
   private func withWebRows(_ results: [Command], _ text: String) -> [Command] {
@@ -676,6 +776,13 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
   func type(_ text: String) { field.stringValue = text; update() }
   var panelForTests: NSPanel { panel }
+  var firstForTests: Command? { matches.first }
+  private var stepped: String?
+  /// A volume or brightness changed: the rows that say how far it is are drawn again.
+  func levelsChanged() {
+    guard panel.isVisible, matches.contains(where: { Controls.shared.level($0.target) != nil }) else { return }
+    render()
+  }
   func requery() { if panel.isVisible { update() } }
   func refreshProcesses() {
     guard panel.isVisible, processQuery(field.stringValue) != nil else { return }
@@ -694,14 +801,14 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
   /// Return (nil), ⌘Return or ⌥Return on a row. Projects and agent rows have
   /// their own meanings; everything else opens normally.
-  private func setSpotify(_ text: String) {
+  private func type(addon text: String) {
     field.stringValue = text
     field.currentEditor()?.moveToEndOfDocument(nil)
     update()
   }
   /// More rows arrived: keep the selected one selected.
-  func refreshSpotify() {
-    guard panel.isVisible, SpotifySearch.query(field.stringValue) != nil else { return }
+  func refreshAddons() {
+    guard panel.isVisible, Addons.taking(field.stringValue) != nil else { return }
     let keep = matches.indices.contains(selected) && selected > 0 ? matches[selected].target : nil, top = first
     update()
     if let keep, let i = matches.firstIndex(where: { $0.target == keep }) {
@@ -710,32 +817,37 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
       render()
     }
   }
-  private func activate(_ command: Command, _ modifier: NSEvent.ModifierFlags?) {
-    if command.target.hasPrefix(SpotifySearch.target) {
-      let spotify = SpotifySearch.shared, text = field.stringValue
-      if modifier == .option {
-        if let next = spotify.pickPlaylist(for: command, from: text) ?? spotify.open(command, from: text) { setSpotify(next) }
-        return
-      }
-      if SpotifySearch.uri(command) == "recent", let next = spotify.open(command, from: text) { return setSpotify(next) }
-      // Queueing keeps the panel open, to add several. Lists can't be queued.
-      if modifier == .command, SpotifySearch.isList(SpotifySearch.uri(command)) { return NSSound.beep() }
-      if spotify.run(command, queue: modifier == .command) { panel.orderOut(nil) }
-      return
+  private func run(_ addon: Addon, _ command: Command, _ modifier: NSEvent.ModifierFlags?) {
+    switch addon.run(command, from: field.stringValue, modifier) {
+    case .close(let then):
+      panel.orderOut(nil)
+      then()
+    case .stay: break
+    case .redraw: render()
+    case .type(let text): type(addon: text)
+    case .no: NSSound.beep()
     }
+  }
+  private func activate(_ command: Command, _ modifier: NSEvent.ModifierFlags?) {
+    if let addon = Addons.of(command.target) { return run(addon, command, modifier) }
     if command.target.hasPrefix(copyTargetPrefix) {
       panel.orderOut(nil)
       copyAndPaste(String(command.target.dropFirst(copyTargetPrefix.count)), paste: modifier != .command)
       return
     }
+    if command.target.hasPrefix(askTargetPrefix) {
+      panel.orderOut(nil)
+      Ask.run(command.target, go: modifier == .command)
+      return
+    }
+    if command.target.hasPrefix(snippetTargetPrefix), modifier == .command {
+      panel.orderOut(nil)
+      if let text = Snippets.text(command.target) { copyAndPaste(text, paste: false) }
+      return
+    }
     if command.target.hasPrefix(timerTargetPrefix) {
       panel.orderOut(nil)
       Timers.shared.run(command.target)
-      return
-    }
-    if command.target.hasPrefix(veilTargetPrefix) {
-      panel.orderOut(nil)
-      VeilAsk.run(command.target)
       return
     }
     if command.target.hasPrefix(processTargetPrefix) {
@@ -759,6 +871,12 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
       return
     }
     guard isProject(command) else {
+      if modifier == .command, fromDisk.contains(command.target), let url = command.url {
+        panel.orderOut(nil)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        ranking?.record(target: command.target, query: "", mode: "file")
+        return
+      }
       open(command)
       return
     }
@@ -820,8 +938,12 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     guard matches.indices.contains(selected) else { return nil }
     let target = matches[selected].target
     if target.hasPrefix(themeTargetPrefix) { return gallery == nil ? "⇥ Preview · ↩ Use Theme" : "↑↓ Next · ⇥ Close · ↩ Use Theme" }
+    if let addon = Addons.of(target) { return addon.hint(matches[selected], gallery: addonGallery) }
+    if Controls.steps(target) { return "esc Close · ↩ " + (target.hasSuffix("up") ? "Up" : "Down") }
     if target.hasPrefix(processTargetPrefix) { return "↩ Quit · ⌘↩ Force Quit" }
-    if target.hasPrefix(SpotifySearch.target) { return SpotifySearch.shared.hint(matches[selected]) }
+    if target.hasPrefix(meetingTargetPrefix) { return Meetings.shared.detail(target) == "Join" ? "↩ Join" : "↩ Open Calendar" }
+    if target.hasPrefix(snippetTargetPrefix) { return "↩ Paste · ⌘↩ Copy" }
+    if target.hasPrefix(askTargetPrefix) { return "↩ Ask · ⌘↩ Ask and Go There" }
     if target.hasPrefix(copyTargetPrefix) { return "↩ Paste · ⌘↩ Copy" }
     let s = web
     if target.hasPrefix(urlTargetPrefix) {
@@ -834,6 +956,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     if !isProject(matches[selected]) {
       if let intent = agentIntent(typed) { return "↩ Open · ⌃↩ \(intent.resume ? intent.agent.resume : intent.agent.alias)" }
       if searchPrefixQuery(typed) != nil { return "↩ Open · ⌃↩ Search" }
+      if fromDisk.contains(target) { return "↩ Open · ⌘↩ Show in Finder" }
       return nil
     }
     if let prefix = agentIntent(typed) {
@@ -844,18 +967,45 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   /// `here` brings the window to this display. App shortcuts pass false: their windows stay where they
   /// are, or open where the app remembers them.
   func open(_ command: Command, here: Bool = true) {
+    if let addon = Addons.of(command.target) { return run(addon, command, nil) }
     if command.target == Updates.target { return newsPressed() }
+    if command.target == Files.offer {
+      turnOnFiles?()
+      return update()
+    }
     if command.target == FirstRun.target {
       panel.orderOut(nil)
       return FirstRun.show()
+    }
+    if command.target.hasPrefix(meetingTargetPrefix) {
+      panel.orderOut(nil)
+      return Meetings.shared.open(command.target)
+    }
+    if command.target.hasPrefix(snippetTargetPrefix) {
+      panel.orderOut(nil)
+      guard let text = Snippets.text(command.target) else { Record.note("snippet: a hotkey for one that is gone"); return NSSound.beep() }
+      copyAndPaste(text, paste: true)
+      if let ranking { ranking.record(target: command.target, query: field.stringValue) }
+      return
     }
     if command.target.hasPrefix(themeTargetPrefix) {
       keepTheme?(String(command.target.dropFirst(themeTargetPrefix.count)))
       return
     }
     if command.target.hasPrefix(actionTargetPrefix) {
-      panel.orderOut(nil)
+      let id = String(command.target.dropFirst(actionTargetPrefix.count))
+      if let words = Addons.all.lazy.compactMap({ $0.types(id) }).first {
+        if !panel.isVisible { toggle() }
+        return type(addon: words)
+      }
+    }
+    if command.target.hasPrefix(actionTargetPrefix) {
+      // Louder, brighter: again and again. The row says how far it is.
+      let again = Controls.steps(command.target) && panel.isVisible
+      if !again { panel.orderOut(nil) }
       Actions.shared.run(command.target)
+      if again, stepped == command.target { return }  // one use, however many presses
+      stepped = again ? command.target : nil
       if let ranking { ranking.record(target: command.target, query: field.stringValue) }
       return
     }
@@ -882,13 +1032,16 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     let text = field.stringValue
     let learns = !text.hasPrefix("/") && !text.hasPrefix("?") && picking == nil && agentIntent(text) == nil
+    let file = fromDisk.contains(command.target) && !plain.contains { $0.target == command.target }
     let screen = !here ? nil : panel.isVisible ? panel.screen : pointerScreen()
     panel.orderOut(nil)  // Gone at once, however long the app takes.
     OpenHere.open(url, on: screen) { [weak self] opened in
       guard opened else {
         NSSound.beep()
+        if file { Record.note("files: one that was listed would not open"); Files.shared.gone(command.target) }
         return
       }
+      if file { self?.ranking?.record(target: command.target, query: "", mode: "file"); return }
       guard let self, learns, let ranking = self.ranking else { return }
       ranking.record(target: command.target, query: text)
       self.base.setBoost(command.target, ranking.boost(command.target))
@@ -899,7 +1052,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     typing = text
     defer { typing = nil }
     renderedQuery = text
-    if SpotifySearch.query(text) == nil { SpotifySearch.shared.goHome() }
+    for addon in Addons.all where !addon.takes(text) { addon.left() }
     selected = 0
     first = 0
     scrollDelta = 0
@@ -908,10 +1061,15 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let width = fieldWidth
     if field.frame.width != width { field.frame.size.width = width }
     var loading = false, searching = false
-    if let scope = text.first, scope == "/" || scope == "?" {
+    if wantsFiles(text), scopeQuery(text) != nil {
+      plain = []
+      matches = withFiles([], text)
+      searching = true
+    } else if let scope = text.first, scope == "/" || scope == "?" {
       if let index = scoped[scope] {
         matches = index.search(
           String(text.dropFirst()).trimmingCharacters(in: .whitespaces), limit: 128)
+        if Files.shared.state == .off, scopeQuery(text) != "" { matches.append(Command("Find any file in your home folder by name", Files.offer)) }
       } else {
         loading = true
         matches = []
@@ -937,6 +1095,8 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
       var rows = Catalog(agentRows)
       if let ranking { rows.setBoosts(ranking.boosts(mode: "picker:" + picking.project.target)) }
       matches = text.isEmpty ? rows.byUsage : rows.search(text, limit: 128)
+    } else if let asked = askQuery(text) {
+      matches = Ask.rows(asked)
     } else if let prefix = agentIntent(text) {
       matches =
         prefix.rest.isEmpty
@@ -945,13 +1105,12 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
           prefix.rest, limit: 128, learned: ranking?.learned(prefix.rest, mode: "agent") ?? [:])
       if let exact = exactMatch(text), !isProject(exact) { matches.insert(exact, at: 0) }
     } else if let query = emojiQuery(text) {
-      matches = query.isEmpty ? Array(Emoji.all.prefix(128)) : Emoji.catalog.search(query, limit: 128)
-    } else if Actions.shared.on(.spotify), let query = SpotifySearch.query(text) {
-      let found = SpotifySearch.shared.show(query)
-      matches = found.rows
-      searching = found.more
-    } else if let query = VeilAsk.query(text) {
-      matches = VeilAsk.rows(query)
+      if Emoji.ready({ [weak self] in
+        guard let self, self.emojiQuery(self.field.stringValue) != nil else { return }
+        self.update()
+      }) { matches = Emoji.search(query, layouts: preferences?.korean != false) } else { (matches, loading) = ([], true) }
+    } else if let addon = Addons.taking(text) {
+      (matches, searching) = addon.rows(text)
     } else if let query = processQuery(text) {
       Processes.shared.refresh()
       let rows = Processes.shared.rows
@@ -963,13 +1122,17 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
       matches = query.isEmpty ? [] : webRows(query, forced: true)
       if let exact = exactMatch(text) { matches.insert(exact, at: 0) }
     } else {
-      matches = appRows(text)
+      plain = appRows(text)
+      matches = withFiles(plain, text)
     }
     empty.stringValue =
-      searching ? "Asking Spotify…" : loading ? (processQuery(text) != nil ? "Reading processes…" : "Reading folders…") : "No matches. Try fewer letters or change the search scope."
+      askQuery(text) != nil ? "Type your question." : searching && scopeQuery(text) != nil ? "Looking…" : searching ? Addons.taking(text)?.waiting ?? "Looking…" : loading ? (processQuery(text) != nil ? "Reading processes…" : emojiQuery(text) != nil ? "Reading emoji…" : "Reading folders…") : "No matches. Try fewer letters or change the search scope."
     empty.isHidden = !matches.isEmpty
     if themeQuery(text) == "" { selected = matches.firstIndex { $0.target == themeTargetPrefix + Theme.chosen.id } ?? 0 }
+    if let start = Addons.taking(text)?.start(text) { selected = matches.firstIndex { $0.target == start } ?? 0 }
+    if addonGallery, addonRow == nil, !matches.isEmpty || Addons.taking(text) == nil { addonGallery = false }
     render()
+    askFiles(text)
   }
   private func render() {
     // Keep the search field at a fixed screen coordinate when narrowing the list.
@@ -981,8 +1144,9 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let prefix = agentIntent(text)
     let split =
       text.isEmpty && picking == nil && first < boundary && first + visible > boundary
-    var providerTitle: String? = SpotifySearch.query(text) != nil ? SpotifySearch.shared.title : nil
-    if VeilAsk.query(text) != nil { providerTitle = "Veil · say what to show" }
+    var providerTitle = Addons.taking(text)?.title(text)
+    if emojiQuery(text) != nil { providerTitle = "Emoji" }
+    if let asked = askQuery(text) { providerTitle = "Ask \(asked.agent.label) · you stay here, it answers in Ghostty" }
     let title =
       picking.map { "Open \($0.project.name) with" }
       ?? prefix.map { "\($0.resume ? $0.agent.resume : $0.agent.alias) · choose a project" }
@@ -1027,7 +1191,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
           ? WindowIndex.shared.appPath(for: item.target)
           : item.target.hasPrefix(actionTargetPrefix + "spotify") ? "/Applications/Spotify.app"
           : prefix?.agent.app
-      b.show(item, fileScope: fileScope, query: text, iconApp: agentApp)
+      b.show(item, fileScope: fileScope, query: emojiQuery(text) ?? text, iconApp: agentApp, place: fromDisk.contains(item.target) && !plain.contains { $0.target == item.target } ? Files.place(item.target) : nil)
     }
     // Last, because AppKit lays everything out as part of it
     if delta != 0 {
@@ -1046,22 +1210,46 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
   /// "theme" lists the themes. Moving through them tries each one at once; Return keeps it.
   private func themeQuery(_ text: String) -> String? {
-    let words = text.lowercased()
-    if words == "theme" || words == "themes" { return "" }
-    return words.hasPrefix("theme ") ? String(text.dropFirst(6)).trimmingCharacters(in: .whitespaces) : nil
+    Korean.typed(text, ["theme", "themes", "테마"]) ? "" : Korean.after(["theme", "테마"], in: text)
   }
   private static var themeRows: [Command] { Theme.all.map { Command($0.name + "  ·  " + $0.line, themeTargetPrefix + $0.id, aliases: [$0.id]) } }
   var keepTheme: ((String) -> Void)?
   private func tryTheme() {
     let row = panel.isVisible && matches.indices.contains(selected) ? matches[selected].target : ""
     Theme.try(row.hasPrefix(themeTargetPrefix) ? String(row.dropFirst(themeTargetPrefix.count)) : nil)
+    if !addonGallery { Addons.all.forEach { $0.selected(row) } }
   }
   private var galleryTheme: Theme? {
     guard matches.indices.contains(selected), matches[selected].target.hasPrefix(themeTargetPrefix) else { return nil }
     return Theme.named(String(matches[selected].target.dropFirst(themeTargetPrefix.count)))
   }
+  /// An add-on's row that has a preview.
+  private var addonRow: (addon: Addon, target: String, height: CGFloat)? {
+    guard matches.indices.contains(selected), let addon = Addons.of(matches[selected].target) else { return nil }
+    return addon.gallery(matches[selected].target).map { (addon, matches[selected].target, $0) }
+  }
+  private func followAddon() {
+    guard addonGallery, panel.isVisible, let screen = panel.screen else { return }
+    guard let row = addonRow else { return Addons.all.forEach { $0.selected(nil) } }  // nothing matches
+    makeRoom(row.height, on: screen)
+    row.addon.preview(row.target, under: panel.frame)
+  }
+  /// Move up only as far as the gallery needs. This isn't a place the person chose, so it isn't remembered.
+  private func makeRoom(_ height: CGFloat, on screen: NSScreen) {
+    let room = screen.visibleFrame, lowest = min(room.maxY - panel.frame.height - 8, room.minY + 8 + ThemeGallery.gap + height)
+    guard panel.frame.minY < lowest else { return }
+    panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: lowest))
+    lastOrigin = panel.frame.origin
+  }
   /// Tab on a theme: everything it looks like, under the launcher. Tab or Escape closes it again.
   func toggleGallery() {
+    if addonGallery || addonRow != nil {
+      addonGallery.toggle()
+      first = addonGallery ? selected : selected / pageSize * pageSize
+      render()
+      if !addonGallery, panel.isVisible, let screen = panel.screen { position(on: screen) }
+      return
+    }
     if gallery != nil { return closeGallery() }
     guard galleryTheme != nil else { return }
     gallery = ThemeGallery()
@@ -1081,12 +1269,7 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     guard let theme = galleryTheme else { return closeGallery() }
     guard panel.isVisible, let screen = panel.screen else { return }
     let room = screen.visibleFrame, size = ThemeGallery.fit(theme, room: room.height - panel.frame.height - 16)
-    // Move up only as far as the gallery needs. This isn't a place the person chose, so it isn't remembered.
-    let lowest = min(room.maxY - panel.frame.height - 8, room.minY + 8 + ThemeGallery.gap + size.height)
-    if panel.frame.minY < lowest {
-      panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: lowest))
-      lastOrigin = panel.frame.origin
-    }
+    makeRoom(size.height, on: screen)
     gallery.show(theme, under: panel, size)
   }
   /// The keyboard stays in the search field, so VoiceOver has to be told which row is selected.
@@ -1104,10 +1287,11 @@ final class Palette: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     defer {
       news.fit(beside: footer)
       followGallery()
+      followAddon()
     }
     tryTheme()
-    if selected > matches.count - 30, SpotifySearch.query(typed) != nil {
-      DispatchQueue.main.async { SpotifySearch.shared.loadRest() }
+    if selected > matches.count - 30, let addon = Addons.taking(typed) {
+      DispatchQueue.main.async { addon.more() }
     }
     let position = selected - first
     lens.isHidden =

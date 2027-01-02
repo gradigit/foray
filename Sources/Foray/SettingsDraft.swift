@@ -18,6 +18,12 @@ struct AgentEdit: Identifiable, Equatable {
   var word = AgentWord(word: "", name: "", resume: "", continueLast: "")
 }
 
+struct SnippetEdit: Identifiable, Equatable {
+  var id = UUID()
+  var original: Int?
+  var name = "", alias = "", text = ""
+}
+
 struct SettingsDraft: Equatable {
   var toggle: String
   var theme: String
@@ -31,6 +37,11 @@ struct SettingsDraft: Equatable {
   var projectFolders, tempSuffix: String
   var disabledFeatures: Set<String>
   var agents: [AgentEdit]
+  var hotkeys: [String: String]
+  var snippets: [SnippetEdit]
+  var screenshots: String
+  var findFiles: Bool
+  var spotifyClientID: String
 
   init(_ source: Configuration) {
     let s = source.settings
@@ -56,6 +67,11 @@ struct SettingsDraft: Equatable {
     tempSuffix = s.temporarySuffix
     disabledFeatures = Set(s.disabledFeatures ?? [])
     agents = s.agentWords.enumerated().map { AgentEdit(original: s.agents == nil ? nil : $0, word: $1) }
+    hotkeys = s.hotkeys ?? [:]
+    snippets = (s.snippets ?? []).enumerated().map { SnippetEdit(original: $0, name: $1.name, alias: $1.alias ?? "", text: $1.text) }
+    screenshots = s.screenshotsFolder ?? ""
+    findFiles = s.findFiles ?? false
+    spotifyClientID = s.spotifyClientID ?? ""
     commands = s.commands.enumerated().map { i, command in
       CommandEdit(
         original: i, name: command.name, target: command.target,
@@ -81,6 +97,9 @@ struct SettingsDraft: Equatable {
     }
     for (i, id) in match(agents, old.agents, [{ $0.word.word == $1.word.word }, { $0.word.name == $1.word.name }]).enumerated() {
       if let id { out.agents[i].id = id }
+    }
+    for (i, id) in match(snippets, old.snippets, [{ $0.name == $1.name }, { $0.text == $1.text }]).enumerated() {
+      if let id { out.snippets[i].id = id }
     }
     return out
   }
@@ -114,6 +133,7 @@ struct SettingsDraft: Equatable {
     }
     if ignored != prior.ignored { root["ignoredFiles"] = Self.list(ignored) }
     root["folders"] = folders
+    if findFiles != prior.findFiles { root["findFiles"] = findFiles }
     // Write web and project keys only when changed, so defaults can evolve.
     func trimmed(_ v: String) -> String { v.trimmingCharacters(in: .whitespacesAndNewlines) }
     if searchPrefix != prior.searchPrefix { root["searchPrefix"] = trimmed(searchPrefix) }
@@ -136,6 +156,20 @@ struct SettingsDraft: Equatable {
         out["continue"] = trimmed(w.continueLast)
         out["command"] = w.command
         out["resumeCommand"] = w.resumeCommand
+        out["ask"] = w.ask.map(trimmed).flatMap { $0.isEmpty ? nil : $0 }
+        return out
+      }
+    }
+    if spotifyClientID != prior.spotifyClientID { root["spotifyClientID"] = trimmed(spotifyClientID).isEmpty ? nil : trimmed(spotifyClientID) }
+    if hotkeys != prior.hotkeys { root["hotkeys"] = hotkeys.isEmpty ? nil : hotkeys }
+    if screenshots != prior.screenshots { root["screenshotsFolder"] = trimmed(screenshots).isEmpty ? nil : trimmed(screenshots) }
+    if snippets.map({ [$0.name, $0.alias, $0.text] }) != prior.snippets.map({ [$0.name, $0.alias, $0.text] }) {
+      let old = root["snippets"] as? [Object] ?? []
+      root["snippets"] = snippets.map { edit -> Object in
+        var out = edit.original.flatMap { old.indices.contains($0) ? old[$0] : nil } ?? [:]
+        out["name"] = trimmed(edit.name)
+        out["alias"] = trimmed(edit.alias).isEmpty ? nil : trimmed(edit.alias)
+        out["text"] = edit.text
         return out
       }
     }

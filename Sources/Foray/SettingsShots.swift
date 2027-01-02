@@ -17,7 +17,9 @@ extension Shots {
       {"name":"GitHub pull requests","aliases":["prs"],"target":"https://github.com/pulls","key":"ctrl+option+g"},
       {"name":"Search GitHub","aliases":["gh"],"target":"https://github.com/search?q={query}"},
       {"name":"Team wiki","aliases":["wiki"],"target":"https://example.com/wiki","key":"ctrl+option+w"},
-      {"name":"Notes","target":"/System/Applications/Notes.app"},{"name":"Applications","target":"/Applications"}]}
+      {"name":"Notes","target":"/System/Applications/Notes.app"},{"name":"Applications","target":"/Applications"}],
+      "hotkeys":{"micmute":"ctrl+option+m","snippet:Address":"ctrl+option+a"},
+      "snippets":[{"name":"Address","alias":"addr","text":"1 Example Street, Seoul"},{"name":"Thanks","text":"Thank you, I will look at it today."}]}
       """
     func model(_ change: (String) -> String = { $0 }) throws -> PreferencesModel {
       let config = try Configuration(path: "local.json", data: Data(change(json).utf8))

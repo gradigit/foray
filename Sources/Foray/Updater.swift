@@ -101,6 +101,9 @@ enum Updater {
   }
 
   static func install(_ update: Update, over app: URL = Bundle.main.bundleURL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
+    guard Addons.own.isEmpty else {
+      throw Failure("This Foray has add-ons of your own, and the download doesn’t. Build the new version yourself to keep them.")
+    }
     guard let archive = update.archive, let sha256 = update.sha256, canReplace(app) else {
       throw Failure("Foray can’t replace this copy. Download the new version instead.")
     }

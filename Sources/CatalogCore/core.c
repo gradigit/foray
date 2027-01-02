@@ -39,7 +39,7 @@ static int64_t title_cost(const fc_index *x, const fc_entry *e, const fc_query *
 }
 static inline int64_t cost(const fc_index *x, uint32_t i, const fc_query *q) {
   const fc_entry *e = x->e + i;
-  if (x->has_alias[i]) {
+  if (x->first[i] >> (q->key[0] & 63) & 1) {
     int pre = 0;
     for (uint32_t k = 0; k < e->naliases; k++) { fc_span a = x->alias[e->alias + k]; if (a.len >= q->len && same(x->letters + a.at, q->key, q->len)) { if (a.len == q->len) return 0; pre = 1; } }
     if (pre) return 100;
@@ -71,28 +71,31 @@ int fc_ascii(const char *t, size_t n, uint32_t *key, uint64_t *mask) {
   *mask = m; return 1;
 }
 uint32_t fc_search(const fc_index *ix, const fc_index *ko, const uint32_t *item, const fc_query *q, const fc_query *alt,
-  const int32_t *boosts, const int32_t *extra, int32_t lead, uint32_t limit, fc_hit *best) {
+  const fc_index *initials, const fc_query *iq, const int32_t *boosts, const int32_t *extra, int32_t lead, uint32_t limit, fc_hit *best) {
   sink s = {best, 0, limit, boosts, extra, lead}; const uint32_t n = ix->n;
   if (alt && !ko->n && q->len < 4) { for (uint32_t i = 0; i < n; i++) { int64_t c = cost(ix, i, alt); if (c < 1000) insert(&s, c < 400 ? 350 + c / 10 : c + 50, i); } return s.n; }
   if (!alt) {
     /* Most names lack a typed letter. Test 8 at a time and look closely only at the rest. */
-    const uint64_t m = q->mask; const int fuzzy = q->len >= 4; uint32_t next = 0;
+    const uint64_t m = q->mask, k0 = q->key[0] & 63; const int fuzzy = q->len >= 4; uint32_t next = 0;
     for (uint32_t at = 0; at < n; at += 64) {
       uint32_t k = MIN(64, n - at); uint64_t live = 0;
-      if (fuzzy) for (uint32_t j = 0; j < k; j++) { uint64_t g = m & ~ix->mask[at + j]; live |= (uint64_t)(((g & (g - 1)) == 0) | ix->has_alias[at + j]) << j; }
-      else for (uint32_t j = 0; j < k; j++) live |= (uint64_t)(((m & ~ix->mask[at + j]) == 0) | ix->has_alias[at + j]) << j;
-      for (uint32_t w = next; w < ko->n && item[w] < at + k; w++) live |= 1ull << (item[w] - at);
+      if (fuzzy) for (uint32_t j = 0; j < k; j++) { uint64_t g = m & ~ix->mask[at + j]; live |= (uint64_t)(((g & (g - 1)) == 0) | (ix->first[at + j] >> k0 & 1)) << j; }
+      else for (uint32_t j = 0; j < k; j++) live |= (uint64_t)(((m & ~ix->mask[at + j]) == 0) | (ix->first[at + j] >> k0 & 1)) << j;
+      for (uint32_t w = next; w < ko->n && item[w] < at + k; w++) live |= (ko->first[w] >> k0 & 1) << (item[w] - at);
       while (live) {
         uint32_t i = at + __builtin_ctzll(live); live &= live - 1; int64_t c = cost(ix, i, q);
-        if (next < ko->n && item[next] == i) { if (c >= 400) { int64_t p = cost(ko, next, q); if (p < 700) c = MIN(c, p < 400 ? 350 + p / 10 : p + 50); } next++; }
+        while (next < ko->n && item[next] < i) next++;
+        if (next < ko->n && item[next] == i) { if (c >= 400 && (ko->first[next] >> k0 & 1)) { int64_t p = cost(ko, next, q); if (p < 700) c = MIN(c, q->len < 3 ? 980 : p < 400 ? 350 + p / 10 : p + 50); } next++; }
         if (c != NONE) insert(&s, c, i);
       }
+      while (next < ko->n && item[next] < at + k) next++;
     }
     return s.n;
   }
   for (uint32_t i = 0, next = 0; i < n; i++) {
     int64_t c = cost(ix, i, q); int tr = next < ko->n && item[next] == i;
     if (c >= 400) { int64_t p = tr ? cost(ko, next, alt) : cost(ix, i, alt); if (p < (tr ? 700 : 1000)) c = MIN(c, p < 400 ? 350 + p / 10 : p + 50); }
+    if (iq && tr && c > 395 && cost(initials, next, iq) <= 100) c = 395;
     next += tr; if (c != NONE) insert(&s, c, i);
   }
   return s.n;

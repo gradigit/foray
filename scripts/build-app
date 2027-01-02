@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds build/Foray.app.
 #   scripts/build-app             for yourself: signed with your Apple certificate, or one made for this Mac
+#   scripts/build-app --own       for yourself, with your add-ons (Sources/Foray/Own) and the release certificate: no ZIP or DMG
 #   scripts/build-app --release   for everybody: signed with the release certificate, plus the ZIP the updater
 #                                 uses, the DMG and their checksums
 # The version is in VERSION.
@@ -9,8 +10,16 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 version="$(cat VERSION)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: VERSION must look like 1.2.3" >&2; exit 1; }
-release=0; [ "${1:-}" != --release ] || release=1
+release=0; own=0
+case "${1:-}" in --release) release=1 ;; --own) release=1; own=1 ;; esac
+# Your own add-ons are never given to others
+if [ $release = 1 ] && [ $own = 0 ] && [ -e Sources/Foray/Own ]; then
+  echo "error: Sources/Foray/Own is there, so your own add-ons would be in the release. Build it in a fresh checkout." >&2; exit 1
+fi
 out="$root/build"; app="$out/Foray.app"
+if [ $own = 1 ] && [ ! -f Sources/Foray/Own/Own.swift ]; then
+  echo "error: no add-ons at Sources/Foray/Own ($(readlink Sources/Foray/Own || echo "no link")): this would be Foray without them" >&2; exit 1
+fi
 swift build -c release --product Foray ${FORAY_JOBS:+-j "$FORAY_JOBS"}
 swift build -c release --product ForayTabsHost
 bin="$(swift build -c release --show-bin-path)"
@@ -20,7 +29,7 @@ for x in Foray ForayTabsHost; do
   install -m 755 "$bin/$x" "$app/Contents/MacOS/$x"
   strip -S "$app/Contents/MacOS/$x"       # debug data names local folders
 done
-install -m 644 commands.json LICENSE Resources/Foray.icns "$app/Contents/Resources/"
+install -m 644 commands.json LICENSE THIRD-PARTY.md Resources/Foray.icns "$app/Contents/Resources/"
 for x in Fonts ThemeIcons ThemeStarter Themes; do
   [ -d "Resources/$x" ] || continue
   ditto --norsrc --noextattr "Resources/$x" "$app/Contents/Resources/$x"; done
@@ -43,7 +52,9 @@ set_ LSMinimumSystemVersion -string 27.0
 set_ LSApplicationCategoryType -string public.app-category.productivity
 set_ LSUIElement -bool YES
 set_ NSPrincipalClass -string NSApplication
-set_ NSAppleEventsUsageDescription -string "Foray lists and switches to your open tabs and windows, and opens Ghostty tabs in a project."
+set_ NSAppleEventsUsageDescription -string "Foray lists and switches to your open tabs and windows, opens Ghostty tabs in a project, and plays music in Spotify."
+set_ NSCalendarsFullAccessUsageDescription -string "Foray shows your next meeting and joins its call. It reads today's events when you open it and keeps nothing."
+set_ NSBluetoothAlwaysUsageDescription -string "Foray turns Bluetooth on or off when you ask it to."
 
 if [ $release = 0 ]; then
   FORAY_BUNDLE_ID=com.gradigit.Foray FORAY_SIGNING_DIR="$HOME/Library/Application Support/Foray Signing/own builds" \
@@ -71,6 +82,10 @@ sign=(codesign --force --options runtime --entitlements Resources/Foray.entitlem
 "${sign[@]}" "$app"
 # What the updater checks, so a release it would refuse is never published
 codesign --verify --deep --strict -R="identifier \"com.gradigit.Foray\" and certificate leaf = H\"$certificate\"" "$app"
+if [ $own = 1 ]; then echo "$app"; exit; fi
+if nm "$app/Contents/MacOS/Foray" 2>/dev/null | grep -q ForayOwnAddons || grep -qa ForayOwnAddons.*MyAddons "$app/Contents/MacOS/Foray"; then
+  echo "error: the app has add-ons of your own in it" >&2; exit 1
+fi
 if grep -rqaF -e "$root" -e "$HOME/" "$app"; then
   echo "error: the app contains folders of this Mac:" >&2; grep -rlaF -e "$root" -e "$HOME/" "$app" >&2; exit 1
 fi

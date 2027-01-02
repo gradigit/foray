@@ -3,3 +3,5 @@ build/
 .swiftpm/
 .DS_Store
 local.json
+Sources/Foray/Own
+Tests/PreferencesTests/Own

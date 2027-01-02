@@ -34,6 +34,23 @@ public struct Settings: Decodable {
   public let warmAgentCount: Int?
   /// The words that start a coding agent in a project ("ccy term").
   public let agents: [AgentWord]?
+  /// Hotkeys by what they open: a command's id ("mute"), "snippet:Name", an app's path or a settings page's address.
+  public let hotkeys: [String: String]?
+  public let snippets: [Snippet]?
+  /// Where the Screenshots row goes. None: where macOS saves them, or a folder called Screenshots in there.
+  public let screenshotsFolder: String?
+  /// Find every file in the home folder by name.
+  public let findFiles: Bool?
+  /// The app each person registers at Spotify for "sp ". Not a secret.
+  public let spotifyClientID: String?
+}
+
+/// Text that is pasted by name.
+public struct Snippet: Codable, Equatable {
+  public var name: String
+  public var alias: String?
+  public var text: String
+  public init(name: String, alias: String? = nil, text: String) { (self.name, self.alias, self.text) = (name, alias, text) }
 }
 
 /// One coding agent: `word` starts it, `resume` and `continue` are its other two commands. Each is typed
@@ -46,21 +63,23 @@ public struct AgentWord: Codable, Equatable {
   public var continueLast: String
   public var command: String?
   public var resumeCommand: String?
+  /// Typed before a question, sends it to this agent in the background ("ask why is the sky blue").
+  public var ask: String?
   enum CodingKeys: String, CodingKey {
-    case word, name, resume, command, resumeCommand
+    case word, name, resume, command, resumeCommand, ask
     case continueLast = "continue"
   }
   public init(
     word: String, name: String, resume: String, continueLast: String, command: String? = nil,
-    resumeCommand: String? = nil
+    resumeCommand: String? = nil, ask: String? = nil
   ) {
     (self.word, self.name, self.resume, self.continueLast) = (word, name, resume, continueLast)
-    (self.command, self.resumeCommand) = (command, resumeCommand)
+    (self.command, self.resumeCommand, self.ask) = (command, resumeCommand, ask)
   }
   public static let defaults = [
     AgentWord(
       word: "claude", name: "Claude", resume: "clauder", continueLast: "claude --continue",
-      resumeCommand: "claude --resume"),
+      resumeCommand: "claude --resume", ask: "ask"),
     AgentWord(
       word: "codex", name: "Codex", resume: "codexr", continueLast: "codex resume --last",
       resumeCommand: "codex resume"),

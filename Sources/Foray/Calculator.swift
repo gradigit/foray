@@ -10,7 +10,9 @@ enum Calculator {
   static func row(_ text: String) -> Command? {
     guard Actions.shared.on(.calculator), text.utf16.count <= 200 else { return nil }
     // Typed with the Korean layout still on: "5 ㅏㅡ 새 ㅡㅑ" is the keys 5 km to mi.
-    guard let answer = answer(text) ?? Dubeolsik.keys(text).flatMap(answer) ?? Currency.convert(text) else { return nil }
+    guard let answer = answer(text) ?? Dubeolsik.keys(text).flatMap(answer) ?? Currency.convert(text)
+      ?? KoreanSums.readings(text).lazy.compactMap({ answer($0) ?? Currency.convert($0) }).first
+    else { return nil }
     return Command("= " + answer, copyTargetPrefix + answer)
   }
 
@@ -561,53 +563,53 @@ private enum Units {
     }
     add(.length, "nm", d("0.000000001"), "nanometer|nanometers|nanometre|nanometres")
     add(.length, "µm", d("0.000001"), "um|μm|micron|microns|micrometer|micrometers|micrometre|micrometres")
-    add(.length, "mm", d("0.001"), "millimeter|millimeters|millimetre|millimetres")
-    add(.length, "cm", d("0.01"), "centimeter|centimeters|centimetre|centimetres")
-    add(.length, "m", 1, "meter|meters|metre|metres")
-    add(.length, "km", 1000, "kilometer|kilometers|kilometre|kilometres|kms")
-    add(.length, "in", d("0.0254"), "inch|inches|\"|”|″|′′")
-    add(.length, "ft", d("0.3048"), "foot|feet|'|’|′")
-    add(.length, "yd", d("0.9144"), "yard|yards|yds")
-    add(.length, "mi", d("1609.344"), "mile|miles")
-    add(.length, "nmi", 1852, "nautical mile|nautical miles")
+    add(.length, "mm", d("0.001"), "millimeter|millimeters|millimetre|millimetres|밀리미터|밀리")
+    add(.length, "cm", d("0.01"), "centimeter|centimeters|centimetre|centimetres|센티미터|센티|센치")
+    add(.length, "m", 1, "meter|meters|metre|metres|미터")
+    add(.length, "km", 1000, "kilometer|kilometers|kilometre|kilometres|kms|킬로미터")
+    add(.length, "in", d("0.0254"), "inch|inches|\"|”|″|′′|인치")
+    add(.length, "ft", d("0.3048"), "foot|feet|'|’|′|피트")
+    add(.length, "yd", d("0.9144"), "yard|yards|yds|야드")
+    add(.length, "mi", d("1609.344"), "mile|miles|마일")
+    add(.length, "nmi", 1852, "nautical mile|nautical miles|해리")
     add(.mass, "µg", d("0.000001"), "ug|μg|mcg|microgram|micrograms")
-    add(.mass, "mg", d("0.001"), "milligram|milligrams")
-    add(.mass, "g", 1, "gram|grams")
-    add(.mass, "kg", 1000, "kilogram|kilograms|kilo|kilos|kgs")
-    add(.mass, "t", 1_000_000, "ton|tons|tonne|tonnes|metric ton|metric tons")
-    add(.mass, "oz", d("28.349523125"), "ounce|ounces")
-    add(.mass, "lb", d("453.59237"), "lbs|pound|pounds")
+    add(.mass, "mg", d("0.001"), "milligram|milligrams|밀리그램")
+    add(.mass, "g", 1, "gram|grams|그램|그람")
+    add(.mass, "kg", 1000, "kilogram|kilograms|kilo|kilos|kgs|킬로그램|킬로그람")
+    add(.mass, "t", 1_000_000, "ton|tons|tonne|tonnes|metric ton|metric tons|톤")
+    add(.mass, "oz", d("28.349523125"), "ounce|ounces|온스")
+    add(.mass, "lb", d("453.59237"), "lbs|pound|pounds|파운드")
     add(.mass, "st", d("6350.29318"), "stone|stones")
     add(.mass, "US ton", d("907184.74"), "us ton|us tons|short ton|short tons")
     // Fahrenheit is the base because C and K convert to it without repeating decimals.
-    add(.temperature, "°F", 1, "f|°f|fahrenheit|deg f|degrees f|degrees fahrenheit")
-    add(.temperature, "°C", d("1.8"), "c|°c|celsius|centigrade|deg c|degrees c|degrees celsius", offset: 32)
-    add(.temperature, "K", d("1.8"), "k|kelvin|kelvins", offset: d("-459.67"))
-    add(.volume, "mL", 1, "ml|cc|cm^3|cm3|milliliter|milliliters|millilitre|millilitres")
+    add(.temperature, "°F", 1, "f|°f|fahrenheit|deg f|degrees f|degrees fahrenheit|화씨|화씨도")
+    add(.temperature, "°C", d("1.8"), "c|°c|celsius|centigrade|deg c|degrees c|degrees celsius|섭씨|섭씨도|도", offset: 32)
+    add(.temperature, "K", d("1.8"), "k|kelvin|kelvins|켈빈", offset: d("-459.67"))
+    add(.volume, "mL", 1, "ml|cc|cm^3|cm3|milliliter|milliliters|millilitre|millilitres|밀리리터")
     add(.volume, "cL", 10, "cl|centiliter|centiliters|centilitre|centilitres")
     add(.volume, "dL", 100, "dl|deciliter|deciliters|decilitre|decilitres")
-    add(.volume, "L", 1000, "l|liter|liters|litre|litres")
+    add(.volume, "L", 1000, "l|liter|liters|litre|litres|리터")
     add(.volume, "m³", 1_000_000, "m^3|m3|cubic meter|cubic meters|cubic metre|cubic metres")
     add(.volume, "in³", d("16.387064"), "in^3|in3|cubic inch|cubic inches")
     add(.volume, "ft³", d("28316.846592"), "ft^3|ft3|cubic foot|cubic feet")
-    add(.volume, "tsp", d("4.92892159375"), "teaspoon|teaspoons")
-    add(.volume, "tbsp", d("14.78676478125"), "tablespoon|tablespoons")
+    add(.volume, "tsp", d("4.92892159375"), "teaspoon|teaspoons|티스푼|작은술")
+    add(.volume, "tbsp", d("14.78676478125"), "tablespoon|tablespoons|테이블스푼|큰술")
     add(.volume, "fl oz", d("29.5735295625"), "floz|fluid ounce|fluid ounces")
-    add(.volume, "cup", d("236.5882365"), "cups")
+    add(.volume, "cup", d("236.5882365"), "cups|컵")
     add(.volume, "pt", d("473.176473"), "pint|pints")
     add(.volume, "qt", d("946.352946"), "quart|quarts")
-    add(.volume, "gal", d("3785.411784"), "gallon|gallons|us gal|us gallon|us gallons")
+    add(.volume, "gal", d("3785.411784"), "gallon|gallons|us gal|us gallon|us gallons|갤런")
     add(.volume, "UK gal", d("4546.09"), "uk gal|uk gallon|uk gallons|imperial gallon|imperial gallons")
     add(.area, "mm²", d("0.000001"), "mm^2|mm2|sq mm|square millimeter|square millimeters")
     add(.area, "cm²", d("0.0001"), "cm^2|cm2|sq cm|square centimeter|square centimeters|square centimetres")
-    add(.area, "m²", 1, "m^2|m2|sqm|sq m|square meter|square meters|square metre|square metres")
-    add(.area, "km²", 1_000_000, "km^2|km2|sq km|square kilometer|square kilometers|square kilometres")
+    add(.area, "m²", 1, "m^2|m2|sqm|sq m|square meter|square meters|square metre|square metres|제곱미터|평방미터")
+    add(.area, "km²", 1_000_000, "km^2|km2|sq km|square kilometer|square kilometers|square kilometres|제곱킬로미터")
     add(.area, "in²", d("0.00064516"), "in^2|in2|sq in|square inch|square inches")
     add(.area, "ft²", d("0.09290304"), "ft^2|ft2|sqft|sq ft|square foot|square feet")
     add(.area, "yd²", d("0.83612736"), "yd^2|yd2|sq yd|square yard|square yards")
     add(.area, "mi²", d("2589988.110336"), "mi^2|mi2|sq mi|square mile|square miles")
-    add(.area, "acres", d("4046.8564224"), "acre|ac")
-    add(.area, "ha", 10000, "hectare|hectares")
+    add(.area, "acres", d("4046.8564224"), "acre|ac|에이커")
+    add(.area, "ha", 10000, "hectare|hectares|헥타르")
     add(.area, "평", Decimal(400) / Decimal(121), "pyeong|py")
     // Speeds in metres per hour, so km/h is exact.
     add(.speed, "km/h", 1000, "kmh|kph|kmph|kilometers per hour|kilometres per hour")
@@ -618,13 +620,13 @@ private enum Units {
     add(.time, "ns", d("0.000000001"), "nanosecond|nanoseconds")
     add(.time, "µs", d("0.000001"), "us|μs|microsecond|microseconds")
     add(.time, "ms", d("0.001"), "millisecond|milliseconds")
-    add(.time, "s", 1, "sec|secs|second|seconds")
-    add(.time, "min", 60, "mins|minute|minutes")
-    add(.time, "h", 3600, "hr|hrs|hour|hours")
-    add(.time, "days", 86400, "d|day")
-    add(.time, "weeks", 604800, "wk|wks|week")
-    add(.time, "months", 2_628_000, "mo|mos|month")
-    add(.time, "years", 31_536_000, "yr|yrs|year")
+    add(.time, "s", 1, "sec|secs|second|seconds|초")
+    add(.time, "min", 60, "mins|minute|minutes|분")
+    add(.time, "h", 3600, "hr|hrs|hour|hours|시간")
+    add(.time, "days", 86400, "d|day|일")
+    add(.time, "weeks", 604800, "wk|wks|week|주|주일")
+    add(.time, "months", 2_628_000, "mo|mos|month|개월|달")
+    add(.time, "years", 31_536_000, "yr|yrs|year|년")
     add(.data, "bits", 1, "bit")
     add(.data, "B", 8, "b|byte|bytes")
     add(.rate, "bps", 1, "bit/s|bits/s")
@@ -643,8 +645,8 @@ private enum Units {
     }
     add(.energy, "J", 1, "j|joule|joules")
     add(.energy, "kJ", 1000, "kj|kilojoule|kilojoules")
-    add(.energy, "cal", d("4.184"), "calorie|calories")
-    add(.energy, "kcal", 4184, "Cal|kilocalorie|kilocalories")
+    add(.energy, "cal", d("4.184"), "calorie|calories|칼로리")
+    add(.energy, "kcal", 4184, "Cal|kilocalorie|kilocalories|킬로칼로리")
     add(.energy, "Wh", 3600, "wh|watt hour|watt hours")
     add(.energy, "kWh", 3_600_000, "kwh|kilowatt hour|kilowatt hours")
     add(.energy, "BTU", d("1055.05585262"), "btu|btus")
@@ -665,4 +667,61 @@ private enum Units {
     add(.angle, "rad", Decimal(180) / Decimal.pi, "radian|radians")
     return out
   }()
+}
+
+/// Korean sums and conversions, put the way the calculator reads them: "5만원 달러로" → "50000 KRW to USD",
+/// "100의 20%" → "20% of 100", "3 더하기 4" → "3 + 4". Several readings when a word means two things.
+enum KoreanSums {
+  private static func pattern(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
+  private static let big = pattern(#"(?:\d[\d,]*(?:\.\d+)?\s?(?:억|천만|백만|십만|만|천|백)\s?)+(?:\d[\d,]*)?(?!\s*(?:분의))"#)
+  private static let digits = pattern(#"(\d[\d,]*(?:\.\d+)?)\s?(억|천만|백만|십만|만|천|백)?"#)
+  private static let part = pattern(#"^(.+?)의\s*(-?[\d.]+)\s*%$"#)
+  private static let degrees = pattern(#"(섭씨|화씨)\s*(-?[\d.]+)\s*도?"#)
+  private static let into = pattern(#"^(.*\d.*?)(?:에서|은|는|을|를)?\s+(?:몇\s*)?(\S+)$"#)
+  private static let money = pattern(#"^(-?[\d.,]+)\s*(\S+) to (\S+)$"#)
+  private static let scale: [String: Decimal] = ["억": 100_000_000, "천만": 10_000_000, "백만": 1_000_000, "십만": 100_000, "만": 10_000, "천": 1000, "백": 100]
+  private static let currencies = [
+    "원": "KRW", "한국돈": "KRW", "달러": "USD", "불": "USD", "유로": "EUR", "엔": "JPY", "엔화": "JPY", "위안": "CNY", "파운드": "GBP", "프랑": "CHF", "바트": "THB", "루피": "INR",
+    "홍콩달러": "HKD", "싱가포르달러": "SGD", "호주달러": "AUD", "캐나다달러": "CAD", "페소": "PHP", "링깃": "MYR", "루피아": "IDR",
+  ]
+  private static let signs: [(String, String)] = [("더하기", "+"), ("빼기", "-"), ("곱하기", "*"), ("나누기", "/"), ("퍼센트", "%"), ("프로", "%")]
+
+  static func readings(_ typed: String) -> [String] {
+    let hangul = typed.unicodeScalars.contains { (0xac00...0xd7a3).contains($0.value) || (0x1100...0x11ff).contains($0.value) }
+    guard hangul, typed.contains(where: \.isNumber) else { return [] }
+    var text = typed.precomposedStringWithCanonicalMapping.trimmingCharacters(in: CharacterSet(charactersIn: " ?="))
+    for end in [" 얼마", "얼마야", " 몇"] where text.hasSuffix(end) { text = String(text.dropLast(end.count)) }
+    for (word, sign) in signs where text.contains(word) { text = text.replacingOccurrences(of: word, with: sign) }
+    // 1만 5천 is one number
+    for m in big.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+      guard let at = Range(m.range, in: text) else { continue }
+      let run = String(text[at])
+      var total = Decimal(0)
+      for d in digits.matches(in: run, range: NSRange(run.startIndex..., in: run)) {
+        guard let n = Range(d.range(at: 1), in: run).flatMap({ Decimal(string: run[$0].replacingOccurrences(of: ",", with: "")) }) else { continue }
+        total += n * (Range(d.range(at: 2), in: run).flatMap { scale[String(run[$0])] } ?? 1)
+      }
+      text.replaceSubrange(at, with: "\(total)" + (run.last == " " ? " " : ""))
+    }
+    func groups(_ p: NSRegularExpression, _ s: String) -> [String]? {
+      p.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)).map { m in (1..<m.numberOfRanges).map { Range(m.range(at: $0), in: s).map { String(s[$0]) } ?? "" } }
+    }
+    if let g = groups(part, text) { return ["\(g[1])% of \(g[0])"] }
+    text = degrees.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$2 $1")
+    var out = [text]
+    if let g = groups(into, text) {
+      // 로 may end the unit's own name (킬로), so the whole word is tried first
+      let ends = [g[1]] + ["으로", "로"].filter { g[1].hasSuffix($0) && g[1].count > $0.count }.map { String(g[1].dropLast($0.count)) }
+      for to in ends {
+        let both = g[0] + " to " + to
+        // 킬로 is a weight or a distance
+        if both.range(of: "킬로(?![가-힣])", options: .regularExpression) != nil {
+          out += ["kg", "km"].map { both.replacingOccurrences(of: "킬로(?![가-힣])", with: $0, options: .regularExpression) }
+        } else { out.append(both) }
+        if let m = groups(money, both), let a = currencies[m[1]] ?? code(m[1]), let b = currencies[m[2]] ?? code(m[2]) { out.append("\(m[0]) \(a) to \(b)") }
+      }
+    }
+    return out
+  }
+  private static func code(_ s: String) -> String? { s.count == 3 && s.allSatisfy { $0.isASCII && $0.isLetter } ? s : nil }
 }

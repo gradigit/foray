@@ -43,9 +43,13 @@ struct Configuration {
         dir.boolValue
       else { throw Failure("Project folder not found: " + folder) }
     }
+    guard (settings.spotifyClientID ?? "").isEmpty || SpotifyAccount.valid(clientID: settings.spotifyClientID!) else {
+      throw Failure("A Spotify Client ID is 32 letters and digits. Copy it from your app on Spotify’s dashboard.")
+    }
     try Self.check(settings.agentWords, prefix: prefix)
-    bound = settings.commands.filter { $0.key != nil }
-    keys = try ([settings.toggle] + bound.compactMap(\.key)).map { ($0, try Shortcut($0)) }
+    let own = (settings.hotkeys ?? [:]).sorted { $0.key < $1.key }
+    bound = settings.commands.filter { $0.key != nil } + own.map { Command($0.key, Hotkeys.target($0.key)) }
+    keys = try ([settings.toggle] + settings.commands.compactMap(\.key) + own.map(\.value)).map { ($0, try Shortcut($0)) }
     guard Set(keys.map { $0.1 }).count == keys.count else { throw Failure("Duplicate shortcut") }
     var seen = Set<String>()
     for command in settings.commands {
@@ -57,7 +61,7 @@ struct Configuration {
           throw Failure("The web search prefix \(prefix) is also a quicklink alias.")
         }
         guard !command.template
-          || !settings.agentWords.contains(where: { [$0.word, $0.resume].contains(a.lowercased()) })
+          || !settings.agentWords.contains(where: { [$0.word, $0.resume, $0.ask].contains(a.lowercased()) })
         else { throw Failure("\(a) is both an agent word and a quicklink alias.") }
       }
       if command.template {
@@ -74,12 +78,24 @@ struct Configuration {
         else { throw Failure("Check target for " + command.name) }
       }
     }
+    try Self.check(settings.snippets ?? [], seen.union(settings.agentWords.flatMap { [$0.word, $0.resume, $0.ask ?? ""] }.map { $0.lowercased() }))
+  }
+  private static func check(_ snippets: [Snippet], _ taken: Set<String>) throws {
+    var names = Set<String>(), aliases = taken
+    for s in snippets {
+      guard !s.name.trimmingCharacters(in: .whitespaces).isEmpty, !s.text.isEmpty else { throw Failure("A snippet needs a name and a text.") }
+      guard names.insert(s.name.lowercased()).inserted else { throw Failure("Two snippets are called \(s.name).") }
+      if let a = s.alias, !a.isEmpty {
+        guard !a.contains(where: \.isWhitespace) else { throw Failure("A snippet’s alias must be one word.") }
+        guard aliases.insert(a.lowercased()).inserted else { throw Failure("The alias \(a) is already in use.") }
+      }
+    }
   }
   /// Start and resume words are typed before or after a project, so each must be one distinct word.
   private static func check(_ words: [AgentWord], prefix: String) throws {
     var seen: Set<String> = [prefix.lowercased()]
     for w in words {
-      for word in [w.word, w.resume] {
+      for word in [w.word, w.resume] + (w.ask.flatMap { $0.isEmpty ? nil : [$0] } ?? []) {
         guard !word.isEmpty, !word.contains(where: \.isWhitespace) else {
           throw Failure("Agent words must be one word each: check \(w.name.isEmpty ? w.word : w.name).")
         }

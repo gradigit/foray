@@ -17,12 +17,18 @@ enum Shots {
       Command("Caffeinate", actionTargetPrefix + "caffeinate"), Command("Notes", a + "Notes.app"), Command("California trip", "/tmp/california-trip"),
       Command("Contacts", a + "Contacts.app"), Command("Music", a + "Music.app"),
     ]
+    Controls.shared.pretend(["volumeup": "40%", "volumedown": "40%", "mute": "Sound on", "micmute": "Microphone on", "brightnessup": "75%", "brightnessdown": "75%", "autobrightness": "On", "truetone": "On"])
+    let controls = Controls.shared.rows
+    _ = Emoji.search("")
     let palette = Palette(Catalog(items), [])
     palette.reload(Catalog(items), config.settings)
     for (mode, look) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
       for (name, text) in [("search", "cal"), ("empty", ""), ("themes", "theme"), ("nothing", "zzzz")] {
         try save(palette.picture(typing: text, look), "panel-\(mode)-\(name)")
       }
+      palette.reload(Catalog(controls), config.settings)
+      for (name, text) in [("controls", "o"), ("korean", "밝기"), ("emoji", ":하트"), ("timer", "타이머 25분 녹차")] { try save(palette.picture(typing: text, look), "panel-\(mode)-\(name)") }
+      palette.reload(Catalog(items), config.settings)
     }
     for (name, image) in FirstRunShots.take(theme, Catalog(items)) { try save(image, name) }
     for (name, image) in FirstRunShots.footer(palette) { try save(image, name) }

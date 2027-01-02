@@ -64,7 +64,7 @@ private let paneTable: [(String, String, [String])] = [
 func settingsPanes(available ids: Set<String>? = nil) -> [Command] {
   let present = ids ?? installedPaneIDs()
   return paneTable.filter { present.contains($0.1) }.map {
-    Command($0.0, settingsPanePrefix + $0.1, aliases: $0.2)
+    Command($0.0, settingsPanePrefix + $0.1, aliases: Korean.add(Korean.panes[$0.0], to: $0.2))
   }
 }
 

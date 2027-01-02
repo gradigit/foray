@@ -11,7 +11,7 @@ import Catalog
 /// focuses it (~50 ms). Costs one idle Claude Code process (~300 MB) while it waits.
 final class SpareAgent {
     static let shared = SpareAgent()
-    /// Foray used to be called QuickHUD. LiquidBar and THUD skip these tabs by this name, so it stays.
+    /// Foray used to be called QuickHUD. LiquidBar skips these tabs by this name, so it stays.
     static let title = "QuickHUD spare"
     var agent: Agent?
     var directory = NSHomeDirectory() + "/ai-temp"

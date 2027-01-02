@@ -38,20 +38,34 @@ macOS asks for permissions when a feature needs them. **Settings → Permissions
 | `chat gpt`, `gohstty` | open an app, typos included |
 | a tab, window or folder name | switch to it (Chrome, Safari, Finder, Ghostty) |
 | `lock`, `dark mode`, `empty trash` | run a system command |
+| `volume up`, `mute`, `volume 40` | change the sound, mute the microphone, or switch speakers |
+| `brightness`, `brightness 60` | change the display's or keyboard's light, automatic brightness, True Tone |
+| `wifi off`, `bluetooth off` | turn them off, and on again |
 | `lid`, `lid 2h` | keep the Mac running with the lid closed |
 | `caf` | keep it from sleeping |
 | `12*4`, `5 km to mi`, `20 usd to krw` | get an answer, and paste it with Return |
-| `timer 10m` | start a timer |
-| `: smile` | find an emoji |
+| `join`, `today` | join your next meeting, or see what is left today (Apple's Calendar, with Google's if you added it there) |
+| `timer 10m tea`, `timer 90s` | start a timer; it is kept if Foray restarts |
+| `:smile` | find an emoji |
 | `k ` | see what uses the most CPU, and quit it |
 | `/invoice`, `?notes` | find files, or Markdown and HTML, in your folders |
+| `research binance rate` | find any file by parts of its name and folders, in any order; turn it on in Settings → Files |
 | `g cats` | search the web |
 | `gh swift` | search GitHub; add links like this of your own |
 | `claude myproject` | start Claude Code or Codex in a project |
+| `ask why is the sky blue` | ask Claude in a background tab and carry on; ⌘↩ goes there |
+| `addr` | paste a snippet of your own |
+| `sp daft punk` | search Spotify and your playlists, play or queue a song; [connect it once](docs/spotify.md) |
+
+**In your own words:** `dim the screen`, `too bright`, `turn it up`, `volume +10`, `max volume`, `turn off wifi`, `set a timer for 10 minutes`, `remind me in 20 minutes to call Jin`. Saying on or off does exactly that, even twice.
+
+**In Korean too:** `화면이 너무 밝아`, `소리 좀 줄여줘`, `음소거`, `볼륨 40`, `밝기 올리기`, `타이머 25분 녹차`, `:하트`, `5만원 달러로`, `5마일 킬로미터로`, `테마`, `종료 크롬`. Apple's apps and the pages of System Settings answer to their Korean names, and first consonants are enough: `ㄱㅅㄱ` finds 계산기.
+
+**Hotkeys for anything:** Settings → Hotkeys gives a shortcut to any command, app, snippet or page of System Settings.
 
 The bottom line of the panel shows the keys for the selected row. **⌘K** lists everything you can do with it.
 
-Some features need another app and stay hidden without it: [Ghostty](https://ghostty.org) for coding agents, [LiquidBar](https://github.com/gradigit/LiquidBar) for window layouts, Spotify for its controls.
+Some features need another app and stay hidden without it: [Ghostty](https://ghostty.org) for coding agents, [LiquidBar](https://github.com/gradigit/LiquidBar) for window layouts, Spotify for its controls and `sp`.
 
 ## How fast
 
@@ -105,4 +119,4 @@ Quit Foray, then delete the app and `~/Library/Application Support/Foray`. If yo
 
 ## Licence
 
-Free to use, change and share under the [MIT licence](LICENSE). The fonts in Resources/Fonts are under the SIL Open Font License, each with its own copy. Foray is not connected to Apple, Spotify or any other company whose app it opens.
+Free to use, change and share under the [MIT licence](LICENSE). The fonts in Resources/Fonts are under the SIL Open Font License, each with its own copy. The words for emoji come from Unicode CLDR and gemoji; [their licences](THIRD-PARTY.md). Foray is not connected to Apple, Spotify or any other company whose app it opens.

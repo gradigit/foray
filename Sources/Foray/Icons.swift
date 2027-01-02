@@ -6,6 +6,7 @@ import Catalog
 ///   gray    the Mac              red     closes or deletes something
 ///   brown   keeps it awake       orange  time and evening light
 ///   pink    media                purple  windows
+///   green   meetings
 ///   blue    folders and files    teal    links        indigo  searches        dark  agents
 /// Web links never fetch a site's icon.
 enum Icons {
@@ -18,13 +19,17 @@ enum Icons {
     if t.hasPrefix(searchTargetPrefix) { return tile("magnifyingglass", .systemIndigo) }
     if t.hasPrefix(agentTargetPrefix) { return tile("terminal.fill", NSColor(hex: 0x3a3a40)) }
     if t.hasPrefix(themeTargetPrefix) { return tile("paintpalette.fill", .systemPink) }
+    if let own = Addons.of(t)?.icon(t) { return tile(own.sign, own.color) }
+    if t.hasPrefix(meetingTargetPrefix) { return tile("video.fill", .systemGreen) }
+    if t.hasPrefix(snippetTargetPrefix) { return tile("text.quote", .systemBlue) }
+    if t.hasPrefix(askTargetPrefix) { return tile("questionmark.bubble.fill", NSColor(hex: 0x3a3a40)) }
     if t.hasPrefix(timerTargetPrefix) { return tile("timer", .systemOrange) }
     if t.hasPrefix(processTargetPrefix) { return tile("cpu.fill", .systemGray) }
-    if t.hasPrefix(veilTargetPrefix) { return tile("macwindow.on.rectangle", purple) }
     if t.hasPrefix(settingsPanePrefix) {
       let (sign, color) = panes[String(t.dropFirst(settingsPanePrefix.count))] ?? ("gearshape.fill", .systemGray)
       return tile(sign, color)
     }
+    if t == Files.offer { return tile("doc.text.magnifyingglass", .systemBlue) }
     if t.hasPrefix(actionTargetPrefix) { return action(String(t.dropFirst(actionTargetPrefix.count))) }
     if item.name == "Screenshots", t.hasPrefix("/") { return tile("camera.viewfinder", .systemBlue) }
     if let sign = places[t] { return tile(sign, .systemBlue) }
@@ -46,15 +51,22 @@ enum Icons {
     "hideothers": ("square.on.square.dashed", .systemGray),
     "restart": ("arrow.clockwise", .systemRed), "shutdown": ("power", .systemRed), "logout": ("rectangle.portrait.and.arrow.right", .systemRed),
     "emptytrash": ("trash.fill", .systemRed), "quitall": ("xmark", .systemRed),
+    "meeting": ("video.fill", .systemGreen), "screensaver": ("sparkles.tv.fill", .systemGray),
+    "volumeup": ("speaker.plus.fill", .systemGray), "volumedown": ("speaker.minus.fill", .systemGray), "volume": ("speaker.wave.2.fill", .systemGray),
+    "mute": ("speaker.slash.fill", .systemGray), "micmute": ("mic.slash.fill", .systemGray),
+    "output": ("hifispeaker.fill", .systemGray), "input": ("mic.fill", .systemGray),
+    "brightnessup": ("sun.max", .systemGray), "brightnessdown": ("sun.min", .systemGray), "brightness": ("sun.min.fill", .systemGray),
+    "autobrightness": ("sun.righthalf.filled", .systemGray), "truetone": ("circle.hexagongrid.fill", .systemGray),
+    "keyslightup": ("light.max", .systemGray), "keyslightdown": ("light.min", .systemGray), "keyslight": ("keyboard.fill", .systemGray),
+    "wifi": ("wifi", .systemGray), "bluetooth": ("dot.radiowaves.left.and.right", .systemGray),
     "nightshift": ("sunset.fill", .systemOrange),
     "caffeinate": ("cup.and.saucer.fill", .systemBrown), "lidawake": ("laptopcomputer", .systemBrown), "keepdisplay": ("sun.max.fill", .systemBrown),
     "media:play": ("playpause.fill", .systemPink), "media:next": ("forward.fill", .systemPink), "media:previous": ("backward.fill", .systemPink),
-    "overlay:toggle": ("music.note", .systemPink), "overlay:settings": ("music.note.list", .systemPink),
   ]
   private static func action(_ id: String) -> NSImage {
     if id.hasPrefix("window:") { return layout(String(id.dropFirst(7))) }
     // "caffeinate:90" is caffeinate for 90 minutes
-    let (sign, color) = signs[id] ?? signs[String(id.prefix { $0 != ":" })] ?? ("command", .systemGray)
+    let (sign, color) = signs[id] ?? signs[String(id.prefix { $0 != ":" })] ?? Addons.all.lazy.compactMap { $0.signs[id] }.first ?? ("command", .systemGray)
     return tile(sign, color)
   }
   /// The pages of System Settings that come without an icon to read.

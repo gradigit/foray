@@ -9,19 +9,21 @@ import IOKit.pwr_mgt
 let actionTargetPrefix = "foray-action:"
 
 enum Feature: String, CaseIterable {
-  case system, caffeinate, nightShift, spotify, media, folders, processes, calculator, emoji, timers, windows, warmAgent
+  case system, controls, caffeinate, nightShift, spotify, media, folders, processes, calculator, emoji, timers, meetings, windows, warmAgent
   var title: String {
     switch self {
     case .system: "System commands"
+    case .controls: "Sound, brightness and wireless"
     case .caffeinate: "Caffeinate"
     case .nightShift: "Night Shift"
     case .spotify: "Spotify"
     case .media: "Media keys (any player)"
     case .folders: "Standard folders"
-    case .processes: "Processes (k + space)"
+    case .processes: "Processes (k or 종료 + space)"
     case .calculator: "Calculator"
     case .emoji: "Emoji and symbols (: + space)"
     case .timers: "Timers"
+    case .meetings: "Meetings from Calendar"
     case .windows: "Window layouts (via LiquidBar)"
     case .warmAgent: "Ready Claude sessions for ~/ai-temp (~80 MB each)"
     }
@@ -39,50 +41,48 @@ final class Actions {
   var rows: [Command] {
     var out = [Command]()
     func add(_ f: Feature, _ name: String, _ id: String, _ aliases: [String] = []) {
-      if on(f) { out.append(Command(name, actionTargetPrefix + id, aliases: aliases.isEmpty ? nil : aliases)) }
+      if on(f) { out.append(Command(name, actionTargetPrefix + id, aliases: Korean.add(Korean.action(id), to: aliases))) }
     }
     add(.system, "Lock Mac", "lock", ["lock", "lock screen"])
     add(.system, "Sleep", "sleep")
     add(.system, "Turn Off Display", "displayoff", ["display off", "screen off"])
+    add(.system, "Start Screen Saver", "screensaver", ["screen saver", "screensaver"])
     add(.system, "Restart", "restart", ["reboot"])
     add(.system, "Shut Down", "shutdown", ["power off", "turn off"])
     add(.system, "Log Out", "logout", ["sign out"])
     add(.system, "Empty Trash", "emptytrash")
-    add(.system, "Toggle Dark Mode", "darkmode", ["dark mode", "light mode", "appearance"])
+    add(.system, "Toggle Dark Mode", "darkmode", ["dark mode", "light mode", "appearance", "night mode"])
     add(.system, "Eject All Disks", "eject", ["eject"])
     add(.system, "Toggle Hidden Files", "hiddenfiles", ["show hidden files", "dotfiles"])
     add(.system, "Hide Other Apps", "hideothers", ["hide all"])
     add(.system, "Quit All Apps", "quitall")
-    add(.nightShift, "Toggle Night Shift", "nightshift", ["night shift", "blue light"])
+    if on(.controls) { out += Controls.shared.rows }
+    add(.meetings, "Join Next Meeting", "meeting", ["join", "join meeting", "next meeting", "meeting", "call"])
+    if on(.meetings) { out += Meetings.shared.rows }
+    add(.nightShift, "Toggle Night Shift", "nightshift", ["night shift", "blue light", "warm screen", "night mode"])
     if on(.caffeinate) {
       if let until = LidAwake.shared.until {
         let left = until == .distantFuture ? "until stopped" : "\(max(1, Int(until.timeIntervalSinceNow / 60))) min left"
-        out.append(Command("Stop Lid-Closed Awake (\(left))", actionTargetPrefix + "lidawake", aliases: ["lid", "backpack"]))
+        out.append(Command("Stop Lid-Closed Awake (\(left))", actionTargetPrefix + "lidawake", aliases: ["lid", "backpack"] + Korean.actions["lidawake"]!))
       } else {
-        out.append(Command("Stay Awake with Lid Closed", actionTargetPrefix + "lidawake", aliases: ["lid", "backpack", "clamshell"]))
+        out.append(Command("Stay Awake with Lid Closed", actionTargetPrefix + "lidawake", aliases: ["lid", "backpack", "clamshell"] + Korean.actions["lidawake"]!))
       }
       if let until = caffeinatedUntil {
         let left = until == .distantFuture ? "until stopped" : "\(max(1, Int(until.timeIntervalSinceNow / 60))) min left"
-        out.append(Command("Stop Caffeinate (\(left))", actionTargetPrefix + "caffeinate", aliases: ["caf", "awake"]))
+        out.append(Command("Stop Caffeinate (\(left))", actionTargetPrefix + "caffeinate", aliases: ["caf", "awake"] + Korean.actions["caffeinate"]!))
       } else {
-        out.append(Command("Caffeinate", actionTargetPrefix + "caffeinate", aliases: ["caf", "awake", "keep awake"]))
+        out.append(Command("Caffeinate", actionTargetPrefix + "caffeinate", aliases: ["caf", "awake", "keep awake"] + Korean.actions["caffeinate"]!))
       }
       out.append(Command(
         displayKeptOn ? "Stop Keeping Display On" : "Keep Display On (No Screensaver)",
-        actionTargetPrefix + "keepdisplay", aliases: ["caffeinate display", "no screensaver"]))
+        actionTargetPrefix + "keepdisplay", aliases: ["caffeinate display", "no screensaver"] + Korean.actions["keepdisplay"]!))
     }
     if Companions.spotify {
     add(.spotify, "Spotify Play/Pause", "spotify:playpause", ["play", "pause"])
     add(.spotify, "Spotify Next Track", "spotify:next", ["next track", "skip"])
     add(.spotify, "Spotify Previous Track", "spotify:previous", ["previous track"])
     }
-    if Companions.thud {
-    let like = Self.likeRow(spotifyLike, song: nowPlaying)
-    add(.spotify, like.name, "spotify:like",
-      ["like", "like song", "save song", "spotify like", "spotify save", "unlike", "좋아요"])
-    add(.spotify, "Toggle Now Playing Overlay", "overlay:toggle", ["overlay", "now playing", "lyrics"])
-    add(.spotify, "Now Playing Overlay Settings", "overlay:settings", ["overlay settings"])
-    }
+    for own in Addons.all.flatMap(\.commands) where on(own.feature) { out.append(Command(own.name, actionTargetPrefix + own.id, aliases: own.aliases)) }
     if on(.spotify), let nowPlaying {
       out.append(Command("Now Playing: \(nowPlaying)", actionTargetPrefix + "spotify:playpause"))
     }
@@ -91,7 +91,7 @@ final class Actions {
     add(.media, "Media Previous", "media:previous")
     if on(.folders) { out += Self.folders }
     if on(.windows), Companions.liquidBar {
-      out += Self.layouts.map { Command($0.0, actionTargetPrefix + "window:" + $0.1, aliases: $0.2) }
+      out += Self.layouts.map { Command($0.0, actionTargetPrefix + "window:" + $0.1, aliases: Korean.add(Korean.layouts[$0.1], to: $0.2)) }
     }
     return out
   }
@@ -113,39 +113,41 @@ final class Actions {
     ("Move to Left Display", "send_left", []), ("Move to Right Display", "send_right", []),
   ]
 
+  /// Chosen in Settings.
+  static var screenshots: String?
+  /// Where macOS saves them. Many keep them in a folder of their own inside that one.
+  static var usualScreenshots: String {
+    screenshots(in: UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location") ?? "~/Desktop")
+  }
+  static func screenshots(in place: String) -> String {
+    let folder = ((place as NSString).expandingTildeInPath as NSString).standardizingPath, inside = folder + "/Screenshots"
+    var isFolder: ObjCBool = false
+    return FileManager.default.fileExists(atPath: inside, isDirectory: &isFolder) && isFolder.boolValue ? inside : folder
+  }
+
   static var folders: [Command] {
-    let home = NSHomeDirectory()
-    let shots =
-      (UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"))
-      .map { ($0 as NSString).expandingTildeInPath } ?? home + "/Desktop"
+    let home = NSHomeDirectory(), shots = screenshots ?? usualScreenshots
     let list: [(String, String, [String])] = [
       ("Home", home, ["~"]), ("Desktop", home + "/Desktop", []), ("Documents", home + "/Documents", ["docs"]),
-      ("Applications", "/Applications", []), ("iCloud Drive", home + "/Library/Mobile Documents/com~apple~CloudDocs", ["icloud"]),
+      ("Downloads", home + "/Downloads", []), ("Applications", "/Applications", []), ("iCloud Drive", home + "/Library/Mobile Documents/com~apple~CloudDocs", ["icloud"]),
       ("Screenshots", shots, []), ("Trash", home + "/.Trash", ["bin"]), ("Library", home + "/Library", []),
     ]
-    return list.filter { FileManager.default.fileExists(atPath: $0.1) }.map { Command($0.0, $0.1, aliases: $0.2.isEmpty ? nil : $0.2) }
+    return list.filter { FileManager.default.fileExists(atPath: $0.1) }.map { Command($0.0, $0.1, aliases: Korean.add(Korean.folders[$0.0], to: $0.2)) }
   }
 
-  /// "caf 30m", "caffeinate 2h" → a timed caffeinate row.
+  /// "caf 30m", "카페인 2시간" → a timed caffeinate row; "lid 2h".
   func typedRows(_ text: String) -> [Command] {
+    guard text.contains(" ") else { return [] }
     guard on(.caffeinate) else { return [] }
-    let parts = text.lowercased().split(separator: " ")
-    if parts.count == 2, ["lid", "backpack"].contains(parts[0]), let minutes = Self.minutes(String(parts[1])) {
-      let label = minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min"
-      return [Command("Stay Awake with Lid Closed for \(label)", actionTargetPrefix + "lidawake:\(minutes)")]
+    for (id, name, words) in [
+      ("lidawake", "Stay Awake with Lid Closed", ["lid", "backpack", "덮개", "뚜껑"]),
+      ("caffeinate", "Caffeinate", ["caf", "caffeinate", "awake", "카페인", "잠자기방지"]),
+    ] {
+      guard let rest = Korean.after(words, in: text), let span = Span.read(rest), span.rest.isEmpty, span.seconds >= 60 else { continue }
+      let minutes = span.seconds / 60
+      return [Command("\(name) for \(Span.words(minutes * 60))", actionTargetPrefix + "\(id):\(minutes)")]
     }
-    guard parts.count == 2, ["caf", "caffeinate", "awake"].contains(parts[0]),
-      let minutes = Self.minutes(String(parts[1]))
-    else { return [] }
-    let label = minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min"
-    return [Command("Caffeinate for \(label)", actionTargetPrefix + "caffeinate:\(minutes)")]
-  }
-
-  static func minutes(_ s: String) -> Int? {
-    if s.hasSuffix("h"), let h = Double(s.dropLast()) { return Int(h * 60) }
-    if s.hasSuffix("m"), let m = Int(s.dropLast()) { return m }
-    if s.hasSuffix("min"), let m = Int(s.dropLast(3)) { return m }
-    return Int(s)
+    return []
   }
 
   // MARK: Running
@@ -155,6 +157,8 @@ final class Actions {
     switch id {
     case "lock": lock()
     case "sleep": pmset("sleepnow")
+    case "screensaver": OpenHere.open(URL(fileURLWithPath: "/System/Library/CoreServices/ScreenSaverEngine.app"), on: nil)
+    case "meeting": Meetings.shared.joinNext()
     case "displayoff": pmset("displaysleepnow")
     case "restart": if confirm("Restart now?") { loginwindow("rest") }
     case "shutdown": if confirm("Shut down now?") { loginwindow("shut") }
@@ -165,27 +169,21 @@ final class Actions {
     case "hiddenfiles": toggleHiddenFiles()
     case "hideothers": NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isActive }.forEach { $0.hide() }
     case "quitall": quitAll()
+    case "darkmode:on", "darkmode:off": script("tell application \"System Events\" to tell appearance preferences to set dark mode to \(id == "darkmode:on")")
     case "nightshift": NightShift.toggle()
+    case "nightshift:on", "nightshift:off": NightShift.toggle(to: id == "nightshift:on")
     case "lidawake": LidAwake.shared.isOn ? LidAwake.shared.stop() : LidAwake.shared.start(minutes: nil)
     case "caffeinate": caffeinatedUntil == nil ? caffeinate(minutes: nil) : stopCaffeinate()
     case "keepdisplay": keepDisplayOn(!displayKeptOn)
     case "spotify:playpause": spotify("PlPs")
     case "spotify:next": spotify("Next")
     case "spotify:previous": spotify("Prev")
-    case "spotify:like":
-      let like = Self.likeRow(spotifyLike, song: nowPlaying)
-      switch like.does {
-      case .toggle: toggleSpotifyLike()
-      case .tell(let words): Self.tellOverlay(words)
-      case .nothing: NSSound.beep()
-      }
-    // THUD draws the overlay and listens for these (NowPlayingOverlay.command).
-    case "overlay:toggle", "overlay:settings":
-      Self.tellOverlay(String(id.dropFirst("overlay:".count)))
     case "media:play": mediaKey(16)
     case "media:next": mediaKey(17)
     case "media:previous": mediaKey(18)
     default:
+      if Addons.all.contains(where: { $0.act(id) }) { return }
+      if Controls.owns(id) { return Controls.shared.run(id) }
       if id.hasPrefix("window:") {
         // LiquidBar moves the focused window; Foray's panel never takes focus.
         DistributedNotificationCenter.default().postNotificationName(
@@ -243,9 +241,8 @@ final class Actions {
   }
   private func spotify(_ id: String) {
     DispatchQueue.global(qos: .userInitiated).async {
-      // Soloist, Spotify's windowless player, when it is the one playing: THUD controls it.
       let key = ["PlPs": "playpause", "Next": "next", "Prev": "previous"][id] ?? ""
-      if SpotifySearch.ask(["do": "press", "key": key])?["ok"] as? Bool != true {
+      if !Addons.all.contains(where: { $0.press(key) }) {
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty else {
           return DispatchQueue.main.async { NSSound.beep() }
         }
@@ -253,62 +250,6 @@ final class Actions {
       }
       DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { self.refreshNowPlaying() }
     }
-  }
-
-  private static func tellOverlay(_ words: String) {
-    DistributedNotificationCenter.default().postNotificationName(
-      .init("local.terminalhud.thud.overlay"), object: words, userInfo: nil, deliverImmediately: true)
-  }
-
-  /// THUD's answer about one song, once it is connected to Spotify (its SpotifyAccount writes the file).
-  struct SpotifyLike: Decodable, Equatable {
-    var connected: Bool, track: String?, liked: Bool?
-    static func read(playing: String?) -> SpotifyLike? {
-      let file = NSHomeDirectory() + "/.cache/agent-toast/spotify-like.json"
-      guard let data = FileManager.default.contents(atPath: file),
-        var like = try? JSONDecoder().decode(SpotifyLike.self, from: data), like.connected
-      else { return nil }
-      if like.track != playing { like.liked = nil }  // An answer about another song.
-      return like
-    }
-  }
-  enum LikeDoes: Equatable { case toggle, tell(String), nothing }
-  private(set) var spotifyLike: SpotifyLike?
-  /// Says what Enter will do. Connected, it sets the state for that very song and never toggles.
-  static func likeRow(_ like: SpotifyLike?, song: String?) -> (name: String, does: LikeDoes) {
-    guard let like else { return ("Spotify Like / Unlike Current Song", .toggle) }
-    guard let liked = like.liked, let track = like.track else { return ("Spotify Like (state unknown)", .nothing) }
-    let title = song.map { ": \($0)" } ?? ""
-    return liked
-      ? ("♥ Liked. Remove from Liked Songs\(title)", .tell("remove \(track)"))
-      : ("♡ Not liked. Add to Liked Songs\(title)", .tell("save \(track)"))
-  }
-
-  private var lastSpotifyLike = -Double.infinity
-
-  private func toggleSpotifyLike() {
-    guard on(.spotify), let app = NSRunningApplication.runningApplications(
-      withBundleIdentifier: "com.spotify.client").first else { return NSSound.beep() }
-    guard AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) else { return }
-    let now = ProcessInfo.processInfo.systemUptime
-    guard now - lastSpotifyLike > 0.75 else { return }
-    guard Self.postSpotifyLike(bundleID: app.bundleIdentifier, pid: app.processIdentifier,
-      post: { event, pid in event.postToPid(pid) }) else { return NSSound.beep() }
-    lastSpotifyLike = now
-  }
-
-  // Spotify's Option-Shift-B toggles the current song. Never broadcast it to
-  // the foreground app or retry a toggle when delivery is uncertain.
-  static func postSpotifyLike(bundleID: String?, pid: pid_t, post: (CGEvent, pid_t) -> Void) -> Bool {
-    guard bundleID == "com.spotify.client", pid > 0,
-      let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_B), keyDown: true),
-      let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_B), keyDown: false)
-    else { return false }
-    for event in [down, up] {
-      event.flags = [.maskAlternate, .maskShift]
-      post(event, pid)
-    }
-    return true
   }
 
   /// Hardware media key: controls whichever app owns Now Playing. Needs Accessibility.
@@ -337,9 +278,9 @@ final class Actions {
     }
   }
 
-  /// Keeps Finder, terminals and THUD so running agents survive.
+  /// Keeps Finder and terminals so running agents survive.
   private func quitAll() {
-    let keep: Set<String> = ["com.apple.finder", "com.mitchellh.ghostty", "local.terminalhud.thud", Bundle.main.bundleIdentifier ?? ""]
+    let keep: Set<String> = Set(["com.apple.finder", "com.mitchellh.ghostty", Bundle.main.bundleIdentifier ?? ""] + Addons.all.flatMap(\.keeps))
     let apps = NSWorkspace.shared.runningApplications.filter {
       $0.activationPolicy == .regular && !keep.contains($0.bundleIdentifier ?? "")
     }
@@ -415,10 +356,7 @@ final class Actions {
   func refreshNowPlaying() {
     guard on(.spotify) else { return }
     DispatchQueue.global(qos: .utility).async {
-      if let s = SpotifySearch.ask(["do": "state"]), s["soloist"] as? Bool == true, let name = s["name"] as? String {
-        let row = "\(name) — \(s["artist"] as? String ?? "")" + (s["playing"] as? Bool == true ? "" : " (paused)")
-        return self.show(row, SpotifyLike.read(playing: s["uri"] as? String))
-      }
+      if let song = Addons.all.lazy.compactMap({ $0.song() }).first { return self.show(song.row, song.uri) }
       guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.spotify.client").isEmpty else {
         return self.show(nil, nil)
       }
@@ -428,16 +366,16 @@ final class Actions {
       let artist = AE.get("com.spotify.client", AE.prop("pArt", of: track))?.stringValue
       let playing = state == AE.code("kPSP")
       let playingNow = AE.get("com.spotify.client", AE.prop("spur", of: track))?.stringValue
-      let like = SpotifyLike.read(playing: playingNow)
       let next = name.map { playing ? "\($0) — \(artist ?? "")" : "\($0) — \(artist ?? "") (paused)" }
-      self.show(next, like)
+      self.show(next, playingNow)
     }
   }
-  private func show(_ song: String?, _ like: SpotifyLike?) {
+  private func show(_ song: String?, _ uri: String?) {
+    let heard = Addons.all.map { $0.heard(uri) }
     DispatchQueue.main.async {
-      guard song != self.nowPlaying || like != self.spotifyLike else { return }
+      let news = heard.reduce(false) { $1() || $0 }
+      guard song != self.nowPlaying || news else { return }
       self.nowPlaying = song
-      self.spotifyLike = like
       self.changed?()
     }
   }
@@ -458,7 +396,7 @@ enum NightShift {
     _ = unsafeBitCast(client.method(for: sel), to: Get.self)(client, sel, &status)
     return status[1] != 0
   }
-  static func toggle() {
+  static func toggle(to wanted: Bool? = nil) {
     guard dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY) != nil,
       let cls = NSClassFromString("CBBlueLightClient") as? NSObject.Type
     else {
@@ -474,6 +412,6 @@ enum NightShift {
     guard client.responds(to: getSel), client.responds(to: setSel) else { return }
     var status = [UInt8](repeating: 0, count: 64)  // {active, enabled, sunSchedulePermitted, mode, …}
     _ = unsafeBitCast(client.method(for: getSel), to: Get.self)(client, getSel, &status)
-    _ = unsafeBitCast(client.method(for: setSel), to: Set.self)(client, setSel, status[1] == 0)
+    _ = unsafeBitCast(client.method(for: setSel), to: Set.self)(client, setSel, wanted ?? (status[1] == 0))
   }
 }

@@ -54,6 +54,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     window.center()
     window.setFrameAutosaveName("ForaySettings2")  // the old window was narrower
   }
+  /// Settings at one of its rows, from anywhere in the app.
+  static var open: ((Setting) -> Void)?
   func show() {
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)

@@ -26,9 +26,11 @@ do {
   var config = try Configuration()
   let path = config.path
   let keys = config.keys
-  var installed = apps()
+  // The app itself starts without the Korean names, which take 0.1 s to read; its watcher brings them at once.
+  var installed = apps(korean: args.count > 1)
   let panes = settingsPanes()
   configureProjects(config.settings)
+  SpotifyRows.use(config.settings)
   Actions.shared.disabled = Set((config.settings.disabledFeatures ?? []).compactMap(Feature.init))
   LidAwake.shared.minBattery = config.settings.lidAwakeMinBattery ?? 20
   SpareAgent.shared.poolSize = max(0, min(4, config.settings.warmAgentCount ?? 1))
@@ -41,9 +43,9 @@ do {
     let visible = installed.filter {
       !excluded.contains($0.name.lowercased()) && !configured.contains($0.target)
     }
-    let settingsRow = Command("Foray Settings", settingsTarget, aliases: ["qhsettings"])
+    let settingsRow = Command("Foray Settings", settingsTarget, aliases: ["qhsettings"] + Korean.foray)
     var catalog = Catalog(
-      c.settings.commands + [settingsRow] + visible
+      c.settings.commands + [settingsRow] + Snippets.rows + visible
         + Actions.shared.rows.filter { !configured.contains($0.target) } + [Updates.row, FirstRun.row]
         + (Actions.shared.on(.timers) ? Timers.shared.rows : []) + panes
         + projectItems.filter { !configured.contains($0.target) } + WindowIndex.shared.all,
@@ -146,9 +148,26 @@ do {
     NightShift.toggle()
     usleep(300_000)
     print("night shift:", a as Any, "→", b as Any, "→", NightShift.enabled() as Any)
+  case "--ask":
+    // One request to the running Foray, as other programs make them: --ask '{"do":"state"}'
+    guard let request = args.dropFirst(2).first else { throw Failure("--ask '{\"do\":\"state\"}'") }
+    guard let answer = ControlSocket.ask(Data(request.utf8)) else { throw Failure("No running Foray answers. Open it first.") }
+    print(String(decoding: answer, as: UTF8.self), terminator: "")
+  case "--controls":
+    // What sound, light and the rest are set to. "--controls volumeup" does one; "--controls test" moves each a little and back.
+    let display = Controls.display(CGMainDisplayID())
+    if let id = args.dropFirst(2).first, id != "test" {
+      guard Controls.owns(id) else { throw Failure("--controls " + Controls.commands.map(\.id).joined(separator: ", ")) }
+      print(id + ": " + (try Controls.change(id, display)))
+    } else if args.count > 2 { ControlsCheck.run(display) }
+    for (id, level) in Controls.read(display).levels.sorted(by: { $0.key < $1.key }) where !id.contains(":") { print(id, level) }
   case "--check":
     Theme.reload()
     if let id = config.settings.theme, Theme.named(id) == nil { print("Advice: there is no theme \"\(id)\", so Foray uses Classic. Themes: " + Theme.all.map(\.id).joined(separator: ", ")) }
+    for id in (config.settings.hotkeys ?? [:]).keys.sorted() {
+      let t = Hotkeys.target(id), known = Hotkeys.commands.contains { $0.target == t } || Controls.owns(id) || settingsPanes().contains { $0.target == t } || FileManager.default.fileExists(atPath: (t as NSString).expandingTildeInPath)
+      if !known { print("Advice: the hotkey for \"\(id)\" opens nothing here. Command ids: " + Hotkeys.commands.map { Hotkeys.id($0.target) }.joined(separator: " ")) }
+    }
     print("OK: \(catalog.items.count) entries, \(keys.count) shortcuts, \(path)")
   case "--login":
     // The same switch as in Settings, for an agent setting Foray up.
@@ -206,8 +225,14 @@ do {
       {
         let text = args.dropFirst(2).joined(separator: " ")
         let learned = config.settings.adaptive == false ? [:] : ranking.learned(text)
-        return catalog.search(text, learned: learned).map(\.name).joined(separator: "\n")
+        if Actions.shared.on(.emoji), let query = Emoji.query(in: text) { return Emoji.search(query, layouts: config.settings.korean != false).prefix(8).map(\.name).joined(separator: "\n") }
+        let typed = (Timers.shared.typedRow(text).map { [$0] } ?? []) + (Calculator.row(text).map { [$0] } ?? []) + Actions.shared.typedRows(text) + (Phrases.row(text).map { [$0] } ?? [])
+        return (typed + catalog.search(text, learned: learned)).map(\.name).joined(separator: "\n")
       }())
+  case "--files":
+    // What the file names find, best first: --files binance rate. Uses the running app's list and doesn't change it.
+    guard let found = Files.shared.look(args.dropFirst(2).joined(separator: " ")) else { throw Failure("There is no list yet. Turn on Find any file by name, in Settings, Files.") }
+    print(found)
   case "--bench", "--bench-ui":
     let ui = args.contains("--bench-ui")
     for index in [
@@ -232,6 +257,22 @@ do {
         index.items.count, "entries, search µs p50/p95/p99",
         [2500, 4750, 4950].map { Double(samples[$0]) / 1000 }, "hits", hits)
     }
+    func memory() -> Double {
+      var info = rusage_info_v2()
+      _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V2, $0) } }
+      return Double(info.ri_phys_footprint) / 1_048_576
+    }
+    let words = ["f", "fire", "heart", "red heart", "불", "축하해", "rokcet", "qxzvqxzv", "gkxm", ""]
+    let before = memory(), start = DispatchTime.now().uptimeNanoseconds
+    _ = Emoji.search("fire")
+    let first = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+    var samples = (0..<1000).map { i in
+      let t = DispatchTime.now().uptimeNanoseconds
+      _ = Emoji.search(words[i % words.count])
+      return DispatchTime.now().uptimeNanoseconds - t
+    }
+    samples.sort()
+    print("emoji, first ms", first, "then µs p50/p95/p99", [500, 950, 990].map { Double(samples[$0]) / 1000 }, "MB", memory() - before)
   case nil, "--probe", "--probe-ime":
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -261,6 +302,7 @@ do {
     let remoteKeys = probe || ime ? nil : RemoteScreenKeys(registry)
     var watcher: PathWatch?
     var appWatcher: ApplicationWatch?
+    var socket: ControlSocket?
     var projectWatcher: ProjectWatch?
     if !ime { ui.reload(catalog, config.settings) }
     if !probe && !ime {
@@ -302,7 +344,9 @@ do {
             Theme.choose(next.settings.theme)
             config = next
             configureProjects(next.settings)
+            SpotifyRows.use(next.settings)
             Actions.shared.disabled = Set((next.settings.disabledFeatures ?? []).compactMap(Feature.init))
+          Files.shared.use(next.settings.findFiles == true)
           LidAwake.shared.minBattery = next.settings.lidAwakeMinBattery ?? 20
           SpareAgent.shared.poolSize = max(0, min(4, next.settings.warmAgentCount ?? 1))
             LidAwake.shared.minBattery = next.settings.lidAwakeMinBattery ?? 20
@@ -336,6 +380,10 @@ do {
         preferences = controller
         controller.show()
       }
+      SettingsWindow.open = { [weak ui] setting in
+        ui?.showSettings?()
+        preferences?.model.jump(to: Hit(id: setting.id, page: setting.pane, title: setting.title))
+      }
       ui.ranking = config.settings.adaptive == false ? nil : ranking
       ui.replaceProjects(projectItems)
       if !probe && !ime {
@@ -346,16 +394,38 @@ do {
           news()
           ui.replaceApps(catalogFor(config))
         }
+        Files.shared.stateChanged = { ui.filesChanged() }
+        Files.shared.use(config.settings.findFiles == true)
+        ui.turnOnFiles = {
+          do {
+            var draft = SettingsDraft(config)
+            draft.findFiles = true
+            let next = try draft.proposal(from: config)
+            try next.save(over: config)
+            config = next
+            Files.shared.use(true)
+            preferences?.model.external(next, inside: true)
+          } catch { Record.note("files: not turned on: \(error)") }
+        }
         LidAwake.shared.recover()
         Actions.shared.restoreKeepDisplayOn()
+        Meetings.shared.changed = { ui.replaceApps(catalogFor(config)) }
+        Controls.shared.changed = { ui.replaceApps(catalogFor(config)) }
+        Controls.shared.levelsChanged = { ui.levelsChanged() }
         NotificationCenter.default.addObserver(
           forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { _ in if LidAwake.shared.isOn, !LidAwake.shared.handedOver { LidAwake.shared.stop() } }
         LidAwake.shared.changed = { ui.replaceApps(catalogFor(config)) }
         Processes.shared.changed = { ui.refreshProcesses() }
-        SpotifySearch.shared.changed = { ui.refreshSpotify() }
+        Addons.all.forEach { $0.changed = { ui.refreshAddons() } }
         Timers.shared.changed = { ui.replaceApps(catalogFor(config)) }
         Currency.ratesChanged = { ui.requery() }
+        Timers.shared.restore()
+        if Home.bundle.bundlePath.hasSuffix(".app") {
+          let requests = ControlRequests(host: .foray)
+          socket = ControlSocket { requests.answer($0, $1) }
+          socket?.start()
+        }
         WindowIndex.shared.start()
         SpareAgent.shared.start()
         FolderWindows.watch()
@@ -382,7 +452,9 @@ do {
           config = next
           Theme.choose(next.settings.theme)
           configureProjects(next.settings)
+          SpotifyRows.use(next.settings)
           Actions.shared.disabled = Set((next.settings.disabledFeatures ?? []).compactMap(Feature.init))
+          Files.shared.use(next.settings.findFiles == true)
           projectItems = projects()
           ui.replaceProjects(projectItems)
           preferences?.model.external(next)

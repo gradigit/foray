@@ -5,10 +5,13 @@ enum Pane: String, CaseIterable, Identifiable {
   case general = "General"
   case appearance = "Appearance"
   case search = "Search"
-  case links = "Links and keys"
+  case links = "Quicklinks"
+  case hotkeys = "Hotkeys"
+  case snippets = "Snippets"
   case web = "Web"
   case projects = "Projects and agents"
   case files = "Files"
+  case spotify = "Spotify"
   case permissions = "Permissions"
   case file = "Settings file"
   var id: Self { self }
@@ -18,9 +21,12 @@ enum Pane: String, CaseIterable, Identifiable {
     case .appearance: return "circle.lefthalf.filled"
     case .search: return "text.magnifyingglass"
     case .links: return "link"
+    case .hotkeys: return "command"
+    case .snippets: return "text.quote"
     case .web: return "globe"
     case .projects: return "square.stack.3d.up"
     case .files: return "folder"
+    case .spotify: return "music.note.list"
     case .permissions: return "hand.raised"
     case .file: return "curlybraces"
     }
@@ -59,6 +65,10 @@ struct Setting {
 
   static let links = Setting(id: "links", pane: .links, title: "Quicklinks and hotkeys", key: "commands", words: "commands alias shortcut add url app folder")
 
+  static let hotkeys = Setting(id: "hotkeys", pane: .hotkeys, title: "Hotkeys for anything", key: "hotkeys", words: "shortcut keyboard keys bind command app mute")
+  static let snippets = Setting(id: "snippets", pane: .snippets, title: "Snippets", key: "snippets", words: "text paste template phrase reuse address")
+  static let screenshots = Setting(id: "screenshotsFolder", pane: .files, title: "Screenshots folder", detail: "Empty: where macOS saves them, or a folder called Screenshots in there.", key: "screenshotsFolder", words: "screen capture picture")
+
   static let prefix = Setting(id: "searchPrefix", pane: .web, title: "Search prefix", detail: "Type it, a space, then what you want to find.", key: "searchPrefix", words: "google")
   static let searchURL = Setting(id: "searchURL", pane: .web, title: "Search with ↩", detail: "{query} is where your words go.", key: "searchURL", words: "engine google url")
   static let altURL = Setting(id: "altSearchURL", pane: .web, title: "Search with ⌥↩", key: "altSearchURL", words: "second engine duckduckgo url option")
@@ -71,8 +81,14 @@ struct Setting {
   static let agents = Setting(id: "agents", pane: .projects, title: "Agents", key: "agents", words: "claude codex resume continue word coding ghostty terminal")
 
   static let folders = Setting(id: "folders", pane: .files, title: "Search folders", key: "folders", words: "directory documents downloads / ?")
+  static let findFiles = Setting(id: "findFiles", pane: .files, title: "Find any file by name", key: "findFiles", words: "search everything names index home disk spotlight finder folder")
   static let extensions = Setting(id: "documentExtensions", pane: .files, title: "Documents for ?", detail: "File endings, with commas between. Everything else is under /.", key: "documentExtensions", words: "extensions markdown html type")
   static let ignored = Setting(id: "ignoredFiles", pane: .files, title: "Never show", detail: "File names, with commas between.", key: "ignoredFiles", words: "ignore hide files")
+
+  static let spotify = Setting(id: "spotify", pane: .spotify, title: "Connection", words: "connect disconnect sign in login account music sp search playlists")
+  static let spotifyGuide = Setting(id: "spotifyGuide", pane: .spotify, title: "Make an app at Spotify", detail: "Takes about three minutes. The guide shows each step.", words: "developer dashboard guide help")
+  static let spotifyRedirect = Setting(id: "spotifyRedirect", pane: .spotify, title: "Redirect URI", detail: "Spotify asks for it. Paste exactly this.", words: "address url callback copy")
+  static let spotifyClientID = Setting(id: "spotifyClientID", pane: .spotify, title: "Client ID", detail: "On your app’s page at Spotify. Not the client secret.", key: "spotifyClientID", words: "developer app key")
 
   static let permissions = Setting(id: "permissions", pane: .permissions, title: "Permissions", words: "accessibility automation privacy allow lid closed awake paste")
   static let file = Setting(id: "file", pane: .file, title: "local.json", detail: "Everything in this window, in one text file.", words: "json edit textedit finder config advanced configuration")
@@ -80,8 +96,9 @@ struct Setting {
   static let guide = Setting(id: "guide", pane: .file, title: "Guide", detail: "What Foray can do, on GitHub.", words: "help readme documentation manual")
 
   static var all: [Setting] { [
-    toggle, login, updates, around, welcome, theme, ownTheme, rows, animations, glossy, scrim, adaptive, korean, features, excluded, measure, reset, links,
-    prefix, searchURL, altURL, fallback, commandBrowser, optionBrowser, projectFolders, suffix, agents, folders, extensions, ignored, permissions,
+    toggle, login, updates, around, welcome, theme, ownTheme, rows, animations, glossy, scrim, adaptive, korean, features, excluded, measure, reset, links, hotkeys, snippets, screenshots,
+    prefix, searchURL, altURL, fallback, commandBrowser, optionBrowser, projectFolders, suffix, agents, findFiles, folders, extensions, ignored,
+    spotify, spotifyGuide, spotifyRedirect, spotifyClientID, permissions,
     file, agent, guide,
   ] }
   static func feature(_ f: Feature) -> Setting { Setting(id: "feature." + f.rawValue, pane: .search, title: f.title, words: "feature " + f.rawValue) }
@@ -108,9 +125,10 @@ struct Setting {
       }
     }
     let titles = shown.filter { has($0.title) }
-    let mentions = shown.filter { s in !has(s.title) && has([s.title, s.detail ?? "", s.words, s.key ?? "", s.pane.rawValue].joined(separator: " ")) }
+    let mentions = shown.filter { s in !has(s.title) && has([s.title, s.detail ?? "", s.words, s.key ?? "", s.pane.rawValue, Korean.settings[s.id] ?? ""].joined(separator: " ")) }
     return (titles + mentions).map { Hit(id: $0.id, page: $0.pane, title: $0.title) }
       + draft.commands.filter { has($0.name + " " + $0.aliases) }.map { Hit(id: $0.row, page: .links, title: $0.name) }
+      + draft.snippets.filter { has($0.name + " " + $0.alias) }.map { Hit(id: $0.row, page: .snippets, title: $0.name) }
       + draft.agents.filter { has($0.word.name + " " + $0.word.word) }.map { Hit(id: $0.row, page: .projects, title: $0.word.name) }
   }
 }
